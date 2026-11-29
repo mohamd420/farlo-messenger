@@ -412,4 +412,37 @@ object HardwareKeystore {
         }
         return out
     }
+
+    fun deriveIdV5(edPub: ByteArray, xPub: ByteArray): String? {
+        if (edPub.size != 32 || xPub.size != 32) return null
+        return com.desertcomm.core.NativeBridgeV3.deriveIdV5(edPub, xPub)
+    }
+
+    @Synchronized
+    fun savePeerKeysV5(context: Context, peerId: String, xPub: ByteArray, edPub: ByteArray): Boolean {
+        if (xPub.size != 32 || edPub.size != 32) return false
+        val normId = peerId.trim().uppercase()
+        if (normId.startsWith("DC-") && normId.length == 35) {
+            val expected = deriveIdV5(edPub, xPub) ?: return false
+            if (expected != normId) return false
+        } else if (normId.startsWith("DC-") && deriveIdFromPubKey(xPub) != normId) {
+            return false
+        }
+        val exX = getPeerPublicKey(context, normId)
+        if (exX != null && !exX.contentEquals(xPub)) return false
+        val edPrefs = context.getSharedPreferences("farlo_ed_pins", Context.MODE_PRIVATE)
+        val edB64 = Base64.encodeToString(edPub, Base64.NO_WRAP)
+        val exEd = edPrefs.getString(normId, null)
+        if (exEd != null && exEd != edB64) return false
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val okX = if (exX == null) prefs.edit().putString("pub_$normId", Base64.encodeToString(xPub, Base64.NO_WRAP)).commit() else true
+        val okEd = if (exEd == null) edPrefs.edit().putString(normId, edB64).commit() else true
+        return okX && okEd
+    }
+
+    fun getPeerEdKey(context: Context, peerId: String): ByteArray? {
+        val normId = peerId.trim().uppercase()
+        val b64 = context.getSharedPreferences("farlo_ed_pins", Context.MODE_PRIVATE).getString(normId, null) ?: return null
+        return runCatching { Base64.decode(b64, Base64.NO_WRAP) }.getOrNull()?.takeIf { it.size == 32 }
+    }
 }

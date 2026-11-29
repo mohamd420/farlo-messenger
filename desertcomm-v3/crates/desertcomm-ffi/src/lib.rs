@@ -300,7 +300,7 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_dtnListRelayBundl
         Err(e) => { throw(&mut env, &format!("find_class: {e}")); return std::ptr::null_mut(); }
     };
     let null_obj = JObject::null();
-    let out = match env.new_object_array(store.len() as i32, &byte_class, &null_obj) {
+    let _out = match env.new_object_array(store.len() as i32, &byte_class, &null_obj) {
         Ok(a) => a,
         Err(e) => { throw(&mut env, &format!("new_object_array: {e}")); return std::ptr::null_mut(); }
     };
@@ -507,7 +507,7 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_decodeSubNoise8Fs
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_signSenderPayload(
-    mut env: JNIEnv,
+    env: JNIEnv,
     _this: JObject,
     static_priv: JByteArray,
     payload: JByteArray,
@@ -711,4 +711,113 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_pqHasSession(
 ) -> jboolean {
     let pid: String = match env.get_string(&peer_id) { Ok(s) => s.into(), Err(_) => return 0 };
     if PQ_SESSIONS.lock().ok().map(|m| m.contains_key(&pid)).unwrap_or(false) { 1 } else { 0 }
+}
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_dtnRemoveBundle(
+    env: JNIEnv,
+    _this: JObject,
+    bundle_payload: JByteArray,
+) {
+    let Ok(bytes) = env.convert_byte_array(&bundle_payload) else { return; };
+    let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    let mut guard = DTN_STORE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(store) = guard.as_mut() {
+        let all = store.all_relay_payloads();
+        let _ = store.evict_expired(u64::MAX);
+        for b in all {
+            if b.as_slice() != bytes.as_slice() {
+                let _ = store.enqueue_blind_bundle(b, now_ms, 86_400_000);
+            }
+        }
+    }
+}
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_deriveEdPublicKey(
+    env: JNIEnv,
+    _this: JObject,
+    static_priv: JByteArray,
+) -> jbyteArray {
+    let Ok(sk_bytes) = env.convert_byte_array(&static_priv) else { return std::ptr::null_mut(); };
+    if sk_bytes.len() != 32 { return std::ptr::null_mut(); }
+    let mut seed = [0u8; 32];
+    seed.copy_from_slice(&sk_bytes);
+    let ed_seed = blake3::derive_key("farlo-v49-ed25519-identity", &seed);
+    let sk = ed25519_dalek::SigningKey::from_bytes(&ed_seed);
+    let vk = sk.verifying_key().to_bytes();
+    env.byte_array_from_slice(&vk).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_deriveIdV5(
+    env: JNIEnv,
+    _this: JObject,
+    ed_pub: JByteArray,
+    x_pub: JByteArray,
+) -> jni::sys::jstring {
+    let Ok(ed_b) = env.convert_byte_array(&ed_pub) else { return std::ptr::null_mut(); };
+    let Ok(x_b) = env.convert_byte_array(&x_pub) else { return std::ptr::null_mut(); };
+    if ed_b.len() != 32 || x_b.len() != 32 { return std::ptr::null_mut(); }
+    let mut combined = [0u8; 64];
+    combined[..32].copy_from_slice(&ed_b);
+    combined[32..].copy_from_slice(&x_b);
+    let hash = blake3::derive_key("farlo-v5-identity-128", &combined);
+    let id_str = format!("DC-{}", farlo_hex(&hash[..16]).to_uppercase());
+    env.new_string(&id_str).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+static BLE_EPHEMERAL_PRIV: std::sync::Mutex<Option<[u8; 32]>> = std::sync::Mutex::new(None);
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_bleGenerateSessionKey(
+    env: JNIEnv,
+    _this: JObject,
+) -> jbyteArray {
+    use x25519_dalek::{PublicKey, StaticSecret};
+    let sk = StaticSecret::random_from_rng(rand::rngs::OsRng);
+    let pk = PublicKey::from(&sk);
+    if let Ok(mut g) = BLE_EPHEMERAL_PRIV.lock() {
+        *g = Some(sk.to_bytes());
+    }
+    env.byte_array_from_slice(pk.as_bytes()).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_bleComputeSharedKey(
+    env: JNIEnv,
+    _this: JObject,
+    peer_pub: JByteArray,
+) -> jbyteArray {
+    use x25519_dalek::{PublicKey, StaticSecret};
+    use zeroize::Zeroize;
+    let Ok(pub_bytes) = env.convert_byte_array(&peer_pub) else { return std::ptr::null_mut(); };
+    if pub_bytes.len() != 32 { return std::ptr::null_mut(); }
+    let mut priv_opt = BLE_EPHEMERAL_PRIV.lock().ok().and_then(|mut g| g.take());
+    let Some(mut priv_bytes) = priv_opt.take() else { return std::ptr::null_mut(); };
+    let mut p_arr = [0u8; 32];
+    p_arr.copy_from_slice(&pub_bytes);
+    let sk = StaticSecret::from(priv_bytes);
+    let dh = sk.diffie_hellman(&PublicKey::from(p_arr));
+    priv_bytes.zeroize();
+    let link_key = blake3::derive_key("farlo-v5-ble-link-key", dh.as_bytes());
+    env.byte_array_from_slice(&link_key).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_pqRatchetDecryptAny(
+    env: JNIEnv,
+    _this: JObject,
+    packet: JByteArray,
+) -> jbyteArray {
+    let Ok(pkt) = env.convert_byte_array(&packet) else { return std::ptr::null_mut(); };
+    let res = PQ_SESSIONS.lock().ok().and_then(|mut map| {
+        for (tag, sess) in map.iter_mut() {
+            if let Ok(pt) = sess.decrypt(&pkt) {
+                let mut out = Vec::with_capacity(tag.len() + 1 + pt.len());
+                out.extend_from_slice(tag.as_bytes());
+                out.push(b'|');
+                out.extend_from_slice(&pt);
+                return Some(out);
+            }
+        }
+        None
+    });
+    res.and_then(|v| env.byte_array_from_slice(&v).ok()).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
 }

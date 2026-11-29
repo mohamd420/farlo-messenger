@@ -24,6 +24,13 @@ fn kdf_ck(ck: &[u8; 32]) -> ([u8; 32], [u8; 32]) {
     (next_ck, msg_key)
 }
 
+pub fn ephemeral_session_tag(shared_root: &[u8; 32]) -> [u8; 8] {
+    let d = blake3::derive_key("farlo-v5-pqtag", shared_root);
+    let mut out = [0u8; 8];
+    out.copy_from_slice(&d[..8]);
+    out
+}
+
 pub fn mlkem768_keygen() -> (Vec<u8>, Vec<u8>) {
     let (dk, ek) = MlKem768::generate(&mut OsRng);
     (dk.as_bytes().as_slice().to_vec(), ek.as_bytes().as_slice().to_vec())
@@ -138,7 +145,7 @@ impl PqRatchetSession {
     pub fn import_bytes(data: &[u8]) -> Result<Self, &'static str> {
         if data.len() < 1 + 96 + 1 + 10 || data[0] != 0xF1 { return Err("bad pq state header"); }
         let mut off = 1usize;
-        let mut take32 = |d: &[u8], o: &mut usize| -> Result<[u8; 32], &'static str> {
+        let take32 = |d: &[u8], o: &mut usize| -> Result<[u8; 32], &'static str> {
             if *o + 32 > d.len() { return Err("truncated pq state"); }
             let mut b = [0u8; 32];
             b.copy_from_slice(&d[*o..*o + 32]);
@@ -215,10 +222,10 @@ impl PqRatchetSession {
             trial.dh_ratchet_step(hdr_pub);
         }
         if n < trial.nr { return Err("stale or replayed message number"); }
-        if (n - trial.nr) as usize > MAX_SKIP { return Err("skip window exceeded"); }
+        if (n - trial.nr) as usize > 512 { return Err("skip window exceeded"); }
 
         while trial.nr < n {
-            if trial.skipped.len() >= MAX_SKIP { return Err("too many skipped messages"); }
+            if trial.skipped.len() >= MAX_SKIP { if let Some(evict_k) = trial.skipped.keys().min_by_key(|k| k.1).copied() { if let Some(mut old_mk) = trial.skipped.remove(&evict_k) { old_mk.zeroize(); } } }
             let ck = trial.recv_ck.ok_or("recv chain missing")?;
             let (next_ck, mk) = kdf_ck(&ck);
             trial.recv_ck = Some(next_ck);
@@ -287,5 +294,31 @@ mod tests {
         // Bob's state MUST remain completely intact and decrypt valid m1!
         assert_eq!(bob.decrypt(&m1).unwrap(), b"hello-pq");
         assert!(bob.decrypt(&m1).is_err(), "replay must be rejected");
+    }
+
+    #[test]
+    fn test_v5_acceptance_persistence_and_skip_recovery() {
+        let root = [0x42u8; 32];
+        let bob_sk = StaticSecret::random_from_rng(OsRng);
+        let bob_pk = PublicKey::from(&bob_sk);
+        let mut alice = PqRatchetSession::init_sender(root, bob_pk.to_bytes());
+        let mut bob = PqRatchetSession::init_receiver(root, bob_sk.to_bytes());
+
+        // 1) Receiver (Bob) sends FIRST before Alice
+        let b1 = bob.encrypt(b"hello-from-bob-first").unwrap();
+        assert_eq!(alice.decrypt(&b1).unwrap(), b"hello-from-bob-first");
+
+        // 2) Export & import persistence round-trip
+        let alice_bytes = alice.export_bytes();
+        let bob_bytes = bob.export_bytes();
+        let mut alice2 = PqRatchetSession::import_bytes(&alice_bytes).unwrap();
+        let mut bob2 = PqRatchetSession::import_bytes(&bob_bytes).unwrap();
+
+        // 3) Drop >64 messages (70 messages skipped) — session must recover cleanly without locking (M2)
+        for i in 0..70u32 {
+            let _lost = alice2.encrypt(format!("lost-{i}").as_bytes()).unwrap();
+        }
+        let msg71 = alice2.encrypt(b"recovered-after-70-drops").unwrap();
+        assert_eq!(bob2.decrypt(&msg71).unwrap(), b"recovered-after-70-drops");
     }
 }

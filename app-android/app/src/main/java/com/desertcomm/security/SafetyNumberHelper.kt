@@ -1,4 +1,4 @@
-﻿package com.desertcomm.security
+package com.desertcomm.security
 
 import android.content.Context
 import android.util.Base64
@@ -32,6 +32,9 @@ object SafetyNumberHelper {
     fun compute(context: Context, myId: String, peerId: String): SafetyNumberInfo {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val myPubB64 = prefs.getString("static_pub_b64", null)
+        val myEdB64 = prefs.getString("static_ed_pub_b64", null)
+        val edPrefs = context.getSharedPreferences("farlo_ed_pins", Context.MODE_PRIVATE)
+        val peerEdB64 = edPrefs.getString(peerId.trim().uppercase(), null)
         val peerPubB64 = prefs.getString("pub_${peerId.trim().uppercase()}", null)
 
         val myBytes = myPubB64?.let { runCatching { Base64.decode(it, Base64.NO_WRAP) }.getOrNull() }
@@ -48,6 +51,8 @@ object SafetyNumberHelper {
         ordered.forEach { (idStr, keyBytes) ->
             md.update(idStr.toByteArray(Charsets.UTF_8))
             md.update(keyBytes)
+            val edBytes = if (idStr.startsWith(myId.uppercase())) myEdB64?.let { runCatching { Base64.decode(it, Base64.NO_WRAP) }.getOrNull() } else peerEdB64?.let { runCatching { Base64.decode(it, Base64.NO_WRAP) }.getOrNull() }
+            if (edBytes != null) md.update(edBytes)
         }
         var digest = md.digest()
         // 50 جولة خلط إضافية لبصمة قوية

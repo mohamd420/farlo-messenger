@@ -21,8 +21,8 @@
   - Hold-to-Talk Walkie-Talkie (`PTT`) for 1-to-1 and Group chats (online & offline BLE).
   - Encrypted WebRTC (`Opus` + `DTLS-SRTP`) voice calls with proximity sensor support.
 - **Built-in Tor (Zero Orbot Required)**: One-tap embedded Tor (	or-android) directly inside Settings to hide IP metadata and bypass censorship.
-- **Privacy & Security**: 30-digit **Safety Number** verification, native **Biometric Unlock**, **Duress PIN (`0000`)** empty decoy mode, **Disappearing Messages**, and cross-device **PBKDF2 + ChaCha20-Poly1305 Encrypted Backups (`.sadaenc`)**.
-- **Multilingual**: Automatic system language + live in-app switcher (**Arabic RTL, English, French, Spanish, German**).
+- **Privacy & Security**: 30-digit **Safety Number** verification, native **Biometric Unlock**, **Disappearing Messages**, and cross-device **PBKDF2 + ChaCha20-Poly1305 Encrypted Backups (`.sadaenc`)**.
+- **Multilingual**: Automatic system language + live in-app switcher (**Arabic RTL, English, Auto**).
 
 ## Repository Structure
 - `desertcomm-v3/` — 8-crate Rust cryptographic, RaptorQ FEC, and DTN bundle store (`arm64-v8a`).

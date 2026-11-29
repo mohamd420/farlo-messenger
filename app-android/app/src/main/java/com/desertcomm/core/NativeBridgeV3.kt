@@ -22,6 +22,7 @@ object NativeBridgeV3 {
     external fun dtnEnqueueBundle(bundlePayload: ByteArray, nowUtcMs: Long, ttlMs: Long): ByteArray?
     external fun dtnListRelayBundles(nowUtcMs: Long): Array<ByteArray>?
     external fun dtnClearStore()
+    external fun dtnRemoveBundle(payload: ByteArray)
     external fun sealDtnBody(key: ByteArray, plaintext: ByteArray): ByteArray?
     external fun openDtnBody(key: ByteArray, ciphertext: ByteArray): ByteArray?
     external fun generateStaticKeypair(): Array<ByteArray>?
@@ -45,6 +46,10 @@ object NativeBridgeV3 {
     }
 
     external fun signSenderPayload(staticPriv: ByteArray, payload: ByteArray): ByteArray?
+    external fun deriveEdPublicKey(staticPriv: ByteArray): ByteArray?
+    external fun deriveIdV5(edPub: ByteArray, xPub: ByteArray): String?
+    external fun bleGenerateSessionKey(): ByteArray?
+    external fun bleComputeSharedKey(peerPub: ByteArray): ByteArray?
     external fun verifySenderPayload(sigBundle: ByteArray, payload: ByteArray): Boolean
     external fun buildNostrEventK256(pTagHex: String, content: String, createdAt: Long, kind: Int): String?
     external fun pqGenerateMlkem768Keypair(): Array<ByteArray>?
@@ -52,6 +57,7 @@ object NativeBridgeV3 {
     external fun pqAcceptSession(peerId: String, myDk: ByteArray, mlkemCt: ByteArray, myXPriv: ByteArray, peerXPub: ByteArray, myRatchetPriv: ByteArray): Boolean
     external fun pqRatchetEncrypt(peerId: String, plaintext: ByteArray): ByteArray?
     external fun pqRatchetDecrypt(peerId: String, packet: ByteArray): ByteArray?
+    external fun pqRatchetDecryptAny(packet: ByteArray): ByteArray?
     external fun pqExportSession(peerId: String): ByteArray?
     external fun pqImportSession(peerId: String, state: ByteArray): Boolean
     external fun pqHasSession(peerId: String): Boolean
