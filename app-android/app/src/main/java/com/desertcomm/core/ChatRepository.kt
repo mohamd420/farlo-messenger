@@ -1003,7 +1003,7 @@ object ChatRepository {
                 groupKey != null -> runCatching {
                     encryptGroupMessage(appContext, chatId, groupKey, innerPayload)!!
                 }.getOrElse { BleManager.setStatus(com.desertcomm.ui.SadaStrings.tr("فشل التشفير — تم إيقاف الإرسال لحمايتك", "Encryption failed — send aborted")); return@execute }
-                recipientPub != null && pqActiveTags.contains(blindDestTag(chatId)) -> runCatching { val pkt = synchronized(pqActiveTags) { val p = NativeBridgeV3.pqRatchetEncrypt(blindDestTag(chatId), padEnvelopePayload(innerPayload).toByteArray(Charsets.UTF_8))!!; NativeBridgeV3.pqExportSession(blindDestTag(chatId))?.let { st -> HardwareKeystore.savePqSessionState(appContext, blindDestTag(chatId), st) }; p }; "PQR2:" + Base64.encodeToString(pkt, Base64.NO_WRAP) }.getOrElse { pqActiveTags.remove(blindDestTag(chatId)); pqOfferedPeers.remove(chatId); BleManager.setStatus(com.desertcomm.ui.SadaStrings.tr("⚠️ تعذّر تشفير جلسة PQ — أعد المحاولة لإعادة المزامنة", "⚠️ PQ session encrypt failed — retry to resync")); return@execute }
+                recipientPub != null && pqActiveTags.contains(blindDestTag(chatId)) -> runCatching { val pkt = synchronized(pqActiveTags) { val p = NativeBridgeV3.pqRatchetEncrypt(blindDestTag(chatId), padEnvelopePayload(innerPayload).toByteArray(Charsets.UTF_8))!!; val st = NativeBridgeV3.pqExportSession(blindDestTag(chatId)) ?: error("PQ export failed"); if (!HardwareKeystore.savePqSessionState(appContext, blindDestTag(chatId), st)) error("PQ persist failed"); p }; "PQR2:" + Base64.encodeToString(pkt, Base64.NO_WRAP) }.getOrElse { pqActiveTags.remove(blindDestTag(chatId)); pqOfferedPeers.remove(chatId); BleManager.setStatus(com.desertcomm.ui.SadaStrings.tr("⚠️ تعذّر تشفير جلسة PQ — أعد المحاولة لإعادة المزامنة", "⚠️ PQ session encrypt failed — retry to resync")); return@execute }
                 recipientPub != null -> runCatching { if (OnlineBlindRelay.isOnlineConnected.value && !textToSend.startsWith("PQ_") && pqOfferedPeers.add(chatId)) { ensurePqKeys(); myPqEk?.let { ek -> sendControlEnvelope(appContext, chatId, "PQ_OFFER|" + Base64.encodeToString(ek, Base64.NO_WRAP) + "|" + (myPqRatchetPub?.let { Base64.encodeToString(it, Base64.NO_WRAP) } ?: ""), sendMode) } }
                     val box = NativeBridgeV3.sealToRecipient(recipientPub, padEnvelopePayload(innerPayload).toByteArray(Charsets.UTF_8))!!
                     "BOX:" + Base64.encodeToString(box, Base64.NO_WRAP)
@@ -1122,7 +1122,7 @@ object ChatRepository {
         if (stLen <= 0 || 4 + stLen >= res.size) return null
         val newState = res.copyOfRange(4, 4 + stLen)
         val pkt = res.copyOfRange(4 + stLen, res.size)
-        HardwareKeystore.saveGroupChainState(ctx, gid, epoch, "SELF", newState)
+        if (!HardwareKeystore.saveGroupChainState(ctx, gid, epoch, "SELF", newState)) return null
         return "GRP2:" + Base64.encodeToString(pkt, Base64.NO_WRAP)
     }
 

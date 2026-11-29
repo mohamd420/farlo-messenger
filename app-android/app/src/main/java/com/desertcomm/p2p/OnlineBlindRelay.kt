@@ -100,7 +100,7 @@ object OnlineBlindRelay {
 
     fun addCustomRelay(url: String) {
         val clean = url.trim().trimEnd('/')
-        if (clean.startsWith("ws://") || clean.startsWith("wss://")) {
+        if (clean.startsWith("wss://")) { // F-07: TLS required
             if (!defaultNostrRelays.contains(clean)) {
                 defaultNostrRelays.add(clean)
                 updateConnectionState()
@@ -215,8 +215,12 @@ object OnlineBlindRelay {
                     val arr = JSONArray(text)
                     val kindTag = arr.optString(0)
                     if (arr.length() >= 3 && kindTag == "EVENT") {
+                        if (text.length > 262_144) return // F-05: cap inbound frame size
                         val ev = arr.optJSONObject(2) ?: return
+                        if (ev.optInt("kind", -1) != 1059) return
+                        if (ev.optString("id").length != 64 || ev.optString("pubkey").length != 64 || ev.optString("sig").length != 128) return
                         val content = ev.optString("content", "")
+                        if (content.isEmpty() || content.length > 200_000) return
                         deliverPayload(content)
                     } else if (arr.length() >= 3 && kindTag == "OK") {
                         val evId = arr.optString(1)

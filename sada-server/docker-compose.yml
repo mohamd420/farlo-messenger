@@ -1,23 +1,25 @@
-﻿services:
+services:
   sada-ntfy:
-    image: binwiederhier/ntfy:latest
+    image: binwiederhier/ntfy:v2.11.0
     restart: unless-stopped
     command: serve
     environment:
       - NTFY_BASE_URL=https://relay.YOUR-DOMAIN.com
-      - NTFY_CACHE_DURATION=168h
-      - NTFY_ATTACHMENT_FILE_SIZE_LIMIT=100M
-      - NTFY_ATTACHMENT_EXPIRY_DURATION=168h
-      - NTFY_VISITOR_REQUEST_LIMIT_BURST=500
-    ports: ["8080:80"]
+      - NTFY_AUTH_FILE=/var/cache/ntfy/user.db
+      - NTFY_AUTH_DEFAULT_ACCESS=deny-all
+      - NTFY_CACHE_DURATION=48h
+      - NTFY_ATTACHMENT_FILE_SIZE_LIMIT=25M
+      - NTFY_ATTACHMENT_EXPIRY_DURATION=48h
+      - NTFY_VISITOR_REQUEST_LIMIT_BURST=60
+    ports: ["127.0.0.1:8080:80"]
     volumes: ["./ntfy-cache:/var/cache/ntfy"]
   sada-nostr:
-    image: scsibug/nostr-rs-relay:latest
+    image: scsibug/nostr-rs-relay:0.9.0
     restart: unless-stopped
-    ports: ["7777:8080"]
+    ports: ["127.0.0.1:7777:8080"]
     volumes: ["./nostr-data:/usr/src/app/db"]
   sada-turn:
-    image: coturn/coturn:latest
+    image: coturn/coturn:4.6.2
     restart: unless-stopped
     network_mode: host
-    command: ["-n", "--realm=turn.YOUR-DOMAIN.com", "--lt-cred-mech", "--user=sada:CHANGE_PASSWORD"]
+    command: ["-n", "--realm=turn.YOUR-DOMAIN.com", "--lt-cred-mech", "--user=sada:${TURN_PASSWORD:?Set TURN_PASSWORD in .env}"]

@@ -74,8 +74,21 @@ object EncryptedBackupManager {
 
     fun restoreEncryptedBackup(context: Context, uri: Uri, password: String): Result<Int> = runCatching {
         if (password.length < 8) error("أدخل كلمة مرور النسخة الاحتياطية")
-        val raw = context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
-            ?: error("تعذر قراءة الملف")
+        val rawBytes = context.contentResolver.openInputStream(uri)?.use { ins ->
+            val maxBytes = 25 * 1024 * 1024
+            val baos = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(16384)
+            var total = 0
+            while (true) {
+                val n = ins.read(buf)
+                if (n <= 0) break
+                total += n
+                if (total > maxBytes) error("ملف النسخة الاحتياطية أكبر من الحد المسموح (25MB)")
+                baos.write(buf, 0, n)
+            }
+            baos.toByteArray()
+        } ?: error("تعذر قراءة الملف")
+        val raw = rawBytes.toString(Charsets.UTF_8)
         if (!raw.startsWith(MAGIC)) error("هذا الملف ليس نسخة احتياطية صالحة لتطبيق فارلو")
         val parts = raw.removePrefix(MAGIC).split("|", limit = 2)
         if (parts.size != 2) error("ملف النسخة الاحتياطية تالف")
@@ -90,22 +103,35 @@ object EncryptedBackupManager {
         val editor = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
         var restoredItems = 0
 
+        val allowedStrings = setOf("my_display_name", "app_lang_override", "network_e2ee_passphrase")
+        val allowedBooleans = setOf("dark_mode", "notifications_muted", "online_relay_enabled", "tor_proxy_enabled", "screen_security_enabled")
+        val allowedSets = setOf("saved_peers", "saved_groups", "peer_nicknames", "blocked_peers", "verified_peers_v1", "hidden_chats_v1")
+        fun isAllowedStrKey(k: String): Boolean = allowedStrings.contains(k) || k.startsWith("pub_DC-") || k.startsWith("grp_key_GRP-")
+
         bundle.optJSONObject("strings")?.let { obj ->
-            obj.keys().forEach { k -> editor.putString(k, obj.getString(k)); restoredItems++ }
+            obj.keys().forEach { k ->
+                val v = obj.optString(k, "")
+                if (isAllowedStrKey(k) && v.length <= 16384) { editor.putString(k, v); restoredItems++ }
+            }
         }
         bundle.optJSONObject("booleans")?.let { obj ->
-            obj.keys().forEach { k -> editor.putBoolean(k, obj.getBoolean(k)); restoredItems++ }
+            obj.keys().forEach { k ->
+                if (allowedBooleans.contains(k)) { editor.putBoolean(k, obj.getBoolean(k)); restoredItems++ }
+            }
         }
         bundle.optJSONObject("sets")?.let { obj ->
             obj.keys().forEach { k ->
-                val arr = obj.getJSONArray(k)
-                val set = mutableSetOf<String>()
-                for (i in 0 until arr.length()) set.add(arr.getString(i))
-                editor.putStringSet(k, set)
-                restoredItems++
+                if (allowedSets.contains(k)) {
+                    val arr = obj.getJSONArray(k)
+                    val set = mutableSetOf<String>()
+                    val cap = arr.length().coerceAtMost(500)
+                    for (i in 0 until cap) set.add(arr.getString(i).take(512))
+                    editor.putStringSet(k, set)
+                    restoredItems++
+                }
             }
         }
-        editor.apply()
+        editor.commit()
 
         val hist = bundle.optString("chat_history_json", "")
         if (hist.isNotEmpty()) {

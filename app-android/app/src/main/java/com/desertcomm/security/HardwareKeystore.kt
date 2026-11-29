@@ -324,7 +324,7 @@ object HardwareKeystore {
         val encoded = map.entries.map { "${it.key}=${it.value}" }.toSet()
         prefs.edit()
             .putStringSet("saved_groups", encoded)
-            .putString("grp_key_$cleanId", Base64.encodeToString(groupKey32, Base64.NO_WRAP))
+            .putString("grp_key_$cleanId", encryptKeystoreAad(groupKey32, "grp_key|$cleanId") ?: return map)
             .apply()
         return map
     }
@@ -332,7 +332,7 @@ object HardwareKeystore {
     fun getGroupKey(context: Context, groupId: String): ByteArray? {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val b64 = prefs.getString("grp_key_${groupId.trim().uppercase()}", null) ?: return null
-        return runCatching { Base64.decode(b64, Base64.NO_WRAP) }.getOrNull()?.takeIf { it.size == 32 }
+        val cleanId = groupId.trim().uppercase(); val raw = decryptKeystoreAad(b64, "grp_key|$cleanId")?.takeIf { it.size == 32 } ?: return null; if (!b64.startsWith("enc:")) { encryptKeystoreAad(raw, "grp_key|$cleanId")?.let { prefs.edit().putString("grp_key_$cleanId", it).apply() } }; return raw
     }
 
     fun getGroupEpoch(context: Context, groupId: String): Int {
@@ -350,23 +350,22 @@ object HardwareKeystore {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val ed = prefs.edit()
         prefs.all.keys.filter { it.startsWith("grp_chain_${cleanId}_") }.forEach { ed.remove(it) }
-        ed.putString("grp_key_$cleanId", Base64.encodeToString(newKey32, Base64.NO_WRAP))
+        val encGk = encryptKeystoreAad(newKey32, "grp_key|$cleanId") ?: return; ed.putString("grp_key_$cleanId", encGk)
         ed.putInt("grp_epoch_$cleanId", newEpoch.coerceAtLeast(1))
         ed.commit()
     }
 
-    fun saveGroupChainState(context: Context, groupId: String, epoch: Int, senderTagHex: String, state: ByteArray) {
+    fun saveGroupChainState(context: Context, groupId: String, epoch: Int, senderTagHex: String, state: ByteArray): Boolean {
         val cleanId = groupId.trim().uppercase()
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
-            .putString("grp_chain_${cleanId}_${epoch}_$senderTagHex", Base64.encodeToString(state, Base64.NO_WRAP))
-            .commit()
+        val enc = encryptKeystoreAad(state, "grp_chain|$cleanId|$epoch|$senderTagHex") ?: return false
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putString("grp_chain_${cleanId}_${epoch}_$senderTagHex", enc).commit()
     }
 
     fun loadGroupChainState(context: Context, groupId: String, epoch: Int, senderTagHex: String): ByteArray? {
         val cleanId = groupId.trim().uppercase()
         val b64 = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString("grp_chain_${cleanId}_${epoch}_$senderTagHex", null) ?: return null
-        return runCatching { Base64.decode(b64, Base64.NO_WRAP) }.getOrNull()
+        val raw = decryptKeystoreAad(b64, "grp_chain|$cleanId|$epoch|$senderTagHex") ?: return null; if (!b64.startsWith("enc:")) { encryptKeystoreAad(raw, "grp_chain|$cleanId|$epoch|$senderTagHex")?.let { context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putString("grp_chain_${cleanId}_${epoch}_$senderTagHex", it).apply() } }; return raw
     }
 
     fun removeGroup(context: Context, groupId: String): Map<String, String> {
@@ -464,8 +463,30 @@ object HardwareKeystore {
     }
 
     @Synchronized
-    fun savePqSessionState(context: Context, peerTag: String, stateBytes: ByteArray) {
-        runCatching {
+    private fun encryptKeystoreAad(plain: ByteArray, aad: String): String? = runCatching {
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, getOrCreatePqAesKey())
+        cipher.updateAAD(aad.toByteArray(Charsets.UTF_8))
+        val iv = cipher.iv
+        val ct = cipher.doFinal(plain)
+        val blob = ByteArray(iv.size + ct.size)
+        System.arraycopy(iv, 0, blob, 0, iv.size)
+        System.arraycopy(ct, 0, blob, iv.size, ct.size)
+        "enc:" + Base64.encodeToString(blob, Base64.NO_WRAP)
+    }.getOrNull()
+
+    private fun decryptKeystoreAad(stored: String, aad: String): ByteArray? = runCatching {
+        if (!stored.startsWith("enc:")) return@runCatching Base64.decode(stored, Base64.NO_WRAP)
+        val blob = Base64.decode(stored.removePrefix("enc:"), Base64.NO_WRAP)
+        if (blob.size <= 28) return@runCatching null
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(javax.crypto.Cipher.DECRYPT_MODE, getOrCreatePqAesKey(), javax.crypto.spec.GCMParameterSpec(128, blob, 0, 12))
+        cipher.updateAAD(aad.toByteArray(Charsets.UTF_8))
+        cipher.doFinal(blob, 12, blob.size - 12)
+    }.getOrNull()
+
+    fun savePqSessionState(context: Context, peerTag: String, stateBytes: ByteArray): Boolean {
+        return runCatching {
             val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, getOrCreatePqAesKey())
             val iv = cipher.iv
@@ -475,7 +496,7 @@ object HardwareKeystore {
             System.arraycopy(ct, 0, blob, iv.size, ct.size)
             val prefs = context.getSharedPreferences("farlo_pq_sessions_v3", Context.MODE_PRIVATE)
             prefs.edit().putString(peerTag, Base64.encodeToString(blob, Base64.NO_WRAP)).commit()
-        }
+        }.getOrDefault(false)
     }
 
     @Synchronized
