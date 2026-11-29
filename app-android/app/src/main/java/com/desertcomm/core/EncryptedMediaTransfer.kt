@@ -51,7 +51,7 @@ object EncryptedMediaTransfer {
 
     fun wipeVolatileMediaCache(context: Context) {
         runCatching { File(context.cacheDir, "farlo_tmp").deleteRecursively() }
-        runCatching { File(context.filesDir, "farlo_media").deleteRecursively() }
+
     }
 
     fun stableCacheFile(context: Context, keyB64: String, fileName: String): File {

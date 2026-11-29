@@ -741,7 +741,7 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_deriveEdPublicKey
     if sk_bytes.len() != 32 { return std::ptr::null_mut(); }
     let mut seed = [0u8; 32];
     seed.copy_from_slice(&sk_bytes);
-    let ed_seed = blake3::derive_key("farlo-v49-ed25519-identity", &seed);
+    let ed_seed = blake3::derive_key("farlo-v48-ed25519-sender-auth", &seed);
     let sk = ed25519_dalek::SigningKey::from_bytes(&ed_seed);
     let vk = sk.verifying_key().to_bytes();
     env.byte_array_from_slice(&vk).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
@@ -820,4 +820,83 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_pqRatchetDecryptA
         None
     });
     res.and_then(|v| env.byte_array_from_slice(&v).ok()).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_grpRatchetEncrypt<'local>(
+    mut env: jni::JNIEnv<'local>,
+    _class: jni::objects::JClass<'local>,
+    group_id: jni::objects::JString<'local>,
+    sender_id: jni::objects::JString<'local>,
+    root_key: jni::objects::JByteArray<'local>,
+    epoch: jni::sys::jint,
+    state_bytes: jni::objects::JByteArray<'local>,
+    plaintext: jni::objects::JByteArray<'local>,
+) -> jni::sys::jbyteArray {
+    let Ok(gid): Result<String, _> = env.get_string(&group_id).map(|s| s.into()) else { return std::ptr::null_mut(); };
+    let Ok(sid): Result<String, _> = env.get_string(&sender_id).map(|s| s.into()) else { return std::ptr::null_mut(); };
+    let Ok(rk_vec) = env.convert_byte_array(&root_key) else { return std::ptr::null_mut(); };
+    if rk_vec.len() != 32 || epoch <= 0 { return std::ptr::null_mut(); }
+    let mut rk = [0u8; 32];
+    rk.copy_from_slice(&rk_vec);
+    let Ok(pt) = env.convert_byte_array(&plaintext) else { return std::ptr::null_mut(); };
+
+    let stag = blind_crypto::group_ratchet::derive_sender_tag(&rk, &sid);
+    let mut chain = if !state_bytes.is_null() {
+        env.convert_byte_array(&state_bytes)
+            .ok()
+            .filter(|v| !v.is_empty())
+            .and_then(|v| blind_crypto::group_ratchet::GroupSenderChain::import_state(&v))
+            .filter(|c| c.epoch == epoch as u32 && c.sender_tag == stag)
+            .unwrap_or_else(|| blind_crypto::group_ratchet::GroupSenderChain::new(&rk, epoch as u32, &gid, stag))
+    } else {
+        blind_crypto::group_ratchet::GroupSenderChain::new(&rk, epoch as u32, &gid, stag)
+    };
+
+    let Ok(pkt) = chain.encrypt(&gid, &pt) else { return std::ptr::null_mut(); };
+    let new_state = chain.export_state();
+    let mut out = Vec::with_capacity(4 + new_state.len() + pkt.len());
+    out.extend_from_slice(&(new_state.len() as u32).to_be_bytes());
+    out.extend_from_slice(&new_state);
+    out.extend_from_slice(&pkt);
+    env.byte_array_from_slice(&out).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_grpRatchetDecrypt<'local>(
+    mut env: jni::JNIEnv<'local>,
+    _class: jni::objects::JClass<'local>,
+    group_id: jni::objects::JString<'local>,
+    root_key: jni::objects::JByteArray<'local>,
+    epoch: jni::sys::jint,
+    state_bytes: jni::objects::JByteArray<'local>,
+    packet: jni::objects::JByteArray<'local>,
+) -> jni::sys::jbyteArray {
+    let Ok(gid): Result<String, _> = env.get_string(&group_id).map(|s| s.into()) else { return std::ptr::null_mut(); };
+    let Ok(rk_vec) = env.convert_byte_array(&root_key) else { return std::ptr::null_mut(); };
+    if rk_vec.len() != 32 || epoch <= 0 { return std::ptr::null_mut(); }
+    let mut rk = [0u8; 32];
+    rk.copy_from_slice(&rk_vec);
+    let Ok(pkt) = env.convert_byte_array(&packet) else { return std::ptr::null_mut(); };
+    let Some((pkt_epoch, _counter, stag)) = blind_crypto::group_ratchet::extract_packet_header(&pkt) else { return std::ptr::null_mut(); };
+    if pkt_epoch != epoch as u32 { return std::ptr::null_mut(); }
+
+    let mut chain = if !state_bytes.is_null() {
+        env.convert_byte_array(&state_bytes)
+            .ok()
+            .filter(|v| !v.is_empty())
+            .and_then(|v| blind_crypto::group_ratchet::GroupSenderChain::import_state(&v))
+            .filter(|c| c.epoch == epoch as u32 && c.sender_tag == stag)
+            .unwrap_or_else(|| blind_crypto::group_ratchet::GroupSenderChain::new(&rk, epoch as u32, &gid, stag))
+    } else {
+        blind_crypto::group_ratchet::GroupSenderChain::new(&rk, epoch as u32, &gid, stag)
+    };
+
+    let Ok(pt) = chain.decrypt(&gid, &pkt) else { return std::ptr::null_mut(); };
+    let new_state = chain.export_state();
+    let mut out = Vec::with_capacity(4 + new_state.len() + pt.len());
+    out.extend_from_slice(&(new_state.len() as u32).to_be_bytes());
+    out.extend_from_slice(&new_state);
+    out.extend_from_slice(&pt);
+    env.byte_array_from_slice(&out).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
 }

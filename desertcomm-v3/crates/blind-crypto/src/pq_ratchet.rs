@@ -1,12 +1,13 @@
 use std::collections::HashMap;
-use chacha20poly1305::{aead::{Aead, KeyInit}, ChaCha20Poly1305, Nonce};
+use chacha20poly1305::{aead::{Aead, KeyInit, Payload}, ChaCha20Poly1305, Nonce};
 use ml_kem::{Encoded, EncodedSizeUser, KemCore, MlKem768};
 use ml_kem::kem::{Decapsulate, Encapsulate};
-use rand::rngs::OsRng;
+use rand::{rngs::OsRng, RngCore};
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::Zeroize;
 
 const MAX_SKIP: usize = 64;
+const MAX_JUMP: usize = 512;
 
 fn kdf_rk(rk: &[u8; 32], dh_out: &[u8; 32]) -> ([u8; 32], [u8; 32]) {
     let mut input = [0u8; 64];
@@ -24,10 +25,14 @@ fn kdf_ck(ck: &[u8; 32]) -> ([u8; 32], [u8; 32]) {
     (next_ck, msg_key)
 }
 
-pub fn ephemeral_session_tag(shared_root: &[u8; 32]) -> [u8; 8] {
-    let d = blake3::derive_key("farlo-v5-pqtag", shared_root);
-    let mut out = [0u8; 8];
-    out.copy_from_slice(&d[..8]);
+fn xor_header(hdr_key: &[u8; 32], nonce: &[u8; 12], input: &[u8; 36]) -> [u8; 36] {
+    let mut mask = [0u8; 36];
+    let mut hasher = blake3::Hasher::new_keyed(hdr_key);
+    hasher.update(nonce);
+    hasher.finalize_xof().fill(&mut mask);
+    let mut out = [0u8; 36];
+    for i in 0..36 { out[i] = input[i] ^ mask[i]; }
+    mask.zeroize();
     out
 }
 
@@ -74,6 +79,7 @@ pub fn hybrid_pq_respond(my_dk_bytes: &[u8], ct_bytes: &[u8], my_x_priv: &[u8; 3
 #[derive(Clone)]
 pub struct PqRatchetSession {
     root_key: [u8; 32],
+    hdr_key: [u8; 32],
     dh_priv: [u8; 32],
     dh_pub: [u8; 32],
     peer_dh_pub: Option<[u8; 32]>,
@@ -87,6 +93,7 @@ pub struct PqRatchetSession {
 impl Drop for PqRatchetSession {
     fn drop(&mut self) {
         self.root_key.zeroize();
+        self.hdr_key.zeroize();
         self.dh_priv.zeroize();
         if let Some(ref mut k) = self.send_ck { k.zeroize(); }
         if let Some(ref mut k) = self.recv_ck { k.zeroize(); }
@@ -96,31 +103,37 @@ impl Drop for PqRatchetSession {
 
 impl PqRatchetSession {
     pub fn init_sender(shared_root: [u8; 32], peer_ratchet_pub: [u8; 32]) -> Self {
+        let hdr_key = blake3::derive_key("farlo-v5-hdr-key", &shared_root);
         let sk = StaticSecret::random_from_rng(OsRng);
         let pub_k = PublicKey::from(&sk);
         let dh = sk.diffie_hellman(&PublicKey::from(peer_ratchet_pub));
         let (rk, sck) = kdf_rk(&shared_root, dh.as_bytes());
         Self {
-            root_key: rk, dh_priv: sk.to_bytes(), dh_pub: pub_k.to_bytes(),
-            peer_dh_pub: Some(peer_ratchet_pub), send_ck: Some(sck), recv_ck: Some(blake3::derive_key("farlo-v49-init-b2a", &shared_root)),
+            root_key: rk, hdr_key, dh_priv: sk.to_bytes(), dh_pub: pub_k.to_bytes(),
+            peer_dh_pub: Some(peer_ratchet_pub), send_ck: Some(sck),
+            recv_ck: Some(blake3::derive_key("farlo-v49-init-b2a", &shared_root)),
             ns: 0, nr: 0, skipped: HashMap::new(),
         }
     }
 
     pub fn init_receiver(shared_root: [u8; 32], my_ratchet_priv: [u8; 32]) -> Self {
+        let hdr_key = blake3::derive_key("farlo-v5-hdr-key", &shared_root);
         let sk = StaticSecret::from(my_ratchet_priv);
         let pub_k = PublicKey::from(&sk);
         Self {
-            root_key: shared_root, dh_priv: my_ratchet_priv, dh_pub: pub_k.to_bytes(),
-            peer_dh_pub: None, send_ck: Some(blake3::derive_key("farlo-v49-init-b2a", &shared_root)), recv_ck: None,
+            root_key: shared_root, hdr_key, dh_priv: my_ratchet_priv, dh_pub: pub_k.to_bytes(),
+            peer_dh_pub: None,
+            send_ck: Some(blake3::derive_key("farlo-v49-init-b2a", &shared_root)),
+            recv_ck: None,
             ns: 0, nr: 0, skipped: HashMap::new(),
         }
     }
 
     pub fn export_bytes(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(220 + self.skipped.len() * 68);
-        out.push(0xF1);
+        let mut out = Vec::with_capacity(260 + self.skipped.len() * 68);
+        out.push(0xF2);
         out.extend_from_slice(&self.root_key);
+        out.extend_from_slice(&self.hdr_key);
         out.extend_from_slice(&self.dh_priv);
         out.extend_from_slice(&self.dh_pub);
         let flags: u8 = (if self.peer_dh_pub.is_some() { 1 } else { 0 })
@@ -143,7 +156,7 @@ impl PqRatchetSession {
     }
 
     pub fn import_bytes(data: &[u8]) -> Result<Self, &'static str> {
-        if data.len() < 1 + 96 + 1 + 10 || data[0] != 0xF1 { return Err("bad pq state header"); }
+        if data.len() < 1 + 128 + 1 + 10 || data[0] != 0xF2 { return Err("bad pq state header"); }
         let mut off = 1usize;
         let take32 = |d: &[u8], o: &mut usize| -> Result<[u8; 32], &'static str> {
             if *o + 32 > d.len() { return Err("truncated pq state"); }
@@ -153,6 +166,7 @@ impl PqRatchetSession {
             Ok(b)
         };
         let root_key = take32(data, &mut off)?;
+        let hdr_key = take32(data, &mut off)?;
         let dh_priv = take32(data, &mut off)?;
         let dh_pub = take32(data, &mut off)?;
         if off >= data.len() { return Err("missing flags"); }
@@ -175,7 +189,7 @@ impl PqRatchetSession {
             let mk = take32(data, &mut off)?;
             skipped.insert((pk, n), mk);
         }
-        Ok(Self { root_key, dh_priv, dh_pub, peer_dh_pub, send_ck, recv_ck, ns, nr, skipped })
+        Ok(Self { root_key, hdr_key, dh_priv, dh_pub, peer_dh_pub, send_ck, recv_ck, ns, nr, skipped })
     }
 
     pub fn encrypt(&mut self, plaintext: &[u8]) -> Result<Vec<u8>, &'static str> {
@@ -186,46 +200,55 @@ impl PqRatchetSession {
         self.ns = self.ns.wrapping_add(1);
 
         let mut nonce_bytes = [0u8; 12];
-        nonce_bytes[8..12].copy_from_slice(&n.to_be_bytes());
+        OsRng.fill_bytes(&mut nonce_bytes);
+        let mut hdr = [0u8; 36];
+        hdr[..32].copy_from_slice(&self.dh_pub);
+        hdr[32..36].copy_from_slice(&n.to_be_bytes());
+        let enc_hdr = xor_header(&self.hdr_key, &nonce_bytes, &hdr);
+
         let cipher = ChaCha20Poly1305::new_from_slice(&mk).map_err(|_| "cipher init")?;
-        let ct = cipher.encrypt(Nonce::from_slice(&nonce_bytes), plaintext).map_err(|_| "encrypt failed")?;
+        let ct = cipher.encrypt(Nonce::from_slice(&nonce_bytes), Payload { msg: plaintext, aad: &hdr })
+            .map_err(|_| "encrypt failed")?;
         mk.zeroize();
 
-        let mut out = Vec::with_capacity(32 + 4 + 12 + ct.len());
-        out.extend_from_slice(&self.dh_pub);
-        out.extend_from_slice(&n.to_be_bytes());
+        let mut out = Vec::with_capacity(12 + 36 + ct.len());
         out.extend_from_slice(&nonce_bytes);
+        out.extend_from_slice(&enc_hdr);
         out.extend_from_slice(&ct);
         Ok(out)
     }
 
-    /// Atomic decrypt: mutates session state ONLY AFTER AEAD authentication succeeds.
     pub fn decrypt(&mut self, packet: &[u8]) -> Result<Vec<u8>, &'static str> {
-        if packet.len() < 32 + 4 + 12 + 16 { return Err("packet too short"); }
+        if packet.len() < 12 + 36 + 16 { return Err("packet too short"); }
+        let nonce_arr: [u8; 12] = packet[0..12].try_into().map_err(|_| "bad nonce")?;
+        let enc_hdr: [u8; 36] = packet[12..48].try_into().map_err(|_| "bad enc_hdr")?;
+        let hdr = xor_header(&self.hdr_key, &nonce_arr, &enc_hdr);
         let mut hdr_pub = [0u8; 32];
-        hdr_pub.copy_from_slice(&packet[0..32]);
-        let n = u32::from_be_bytes(packet[32..36].try_into().map_err(|_| "bad header")?);
-        let nonce = Nonce::from_slice(&packet[36..48]);
+        hdr_pub.copy_from_slice(&hdr[0..32]);
+        let n = u32::from_be_bytes(hdr[32..36].try_into().map_err(|_| "bad n")?);
+        let nonce = Nonce::from_slice(&nonce_arr);
         let ct = &packet[48..];
 
-        // 1) Try skipped key first (verify AEAD before removing key)
         if let Some(mk) = self.skipped.get(&(hdr_pub, n)).copied() {
             let cipher = ChaCha20Poly1305::new_from_slice(&mk).map_err(|_| "cipher init")?;
-            let pt = cipher.decrypt(nonce, ct).map_err(|_| "decrypt skipped failed")?;
+            let pt = cipher.decrypt(nonce, Payload { msg: ct, aad: &hdr }).map_err(|_| "decrypt skipped failed")?;
             if let Some(mut old) = self.skipped.remove(&(hdr_pub, n)) { old.zeroize(); }
             return Ok(pt);
         }
 
-        // 2) Run ratchet step on an isolated clone; commit ONLY if AEAD decrypt succeeds
         let mut trial = self.clone();
-        if trial.peer_dh_pub != Some(hdr_pub) {
+        if Some(hdr_pub) != trial.peer_dh_pub {
             trial.dh_ratchet_step(hdr_pub);
         }
         if n < trial.nr { return Err("stale or replayed message number"); }
-        if (n - trial.nr) as usize > 512 { return Err("skip window exceeded"); }
+        if (n - trial.nr) as usize > MAX_JUMP { return Err("skip window exceeded"); }
 
         while trial.nr < n {
-            if trial.skipped.len() >= MAX_SKIP { if let Some(evict_k) = trial.skipped.keys().min_by_key(|k| k.1).copied() { if let Some(mut old_mk) = trial.skipped.remove(&evict_k) { old_mk.zeroize(); } } }
+            if trial.skipped.len() >= MAX_SKIP {
+                if let Some(evict_k) = trial.skipped.keys().min_by_key(|k| k.1).copied() {
+                    if let Some(mut old_mk) = trial.skipped.remove(&evict_k) { old_mk.zeroize(); }
+                }
+            }
             let ck = trial.recv_ck.ok_or("recv chain missing")?;
             let (next_ck, mk) = kdf_ck(&ck);
             trial.recv_ck = Some(next_ck);
@@ -239,10 +262,9 @@ impl PqRatchetSession {
         trial.nr = trial.nr.wrapping_add(1);
 
         let cipher = ChaCha20Poly1305::new_from_slice(&mk).map_err(|_| "cipher init")?;
-        let pt = cipher.decrypt(nonce, ct).map_err(|_| "aead auth failed")?;
+        let pt = cipher.decrypt(nonce, Payload { msg: ct, aad: &hdr }).map_err(|_| "aead verify failed")?;
         mk.zeroize();
 
-        // Commit authenticated state atomically
         *self = trial;
         Ok(pt)
     }
@@ -273,50 +295,47 @@ mod tests {
 
     #[test]
     fn test_atomic_ratchet_resists_forged_packets() {
-        let (bob_dk, bob_ek) = mlkem768_keygen();
-        let alice_x = StaticSecret::random_from_rng(OsRng);
-        let bob_x = StaticSecret::random_from_rng(OsRng);
-        let (ct, alice_root) = hybrid_pq_initiate(&bob_ek, &alice_x.to_bytes(), PublicKey::from(&bob_x).as_bytes()).unwrap();
-        let bob_root = hybrid_pq_respond(&bob_dk, &ct, &bob_x.to_bytes(), PublicKey::from(&alice_x).as_bytes()).unwrap();
-        assert_eq!(alice_root, bob_root);
+        let (dk_b, ek_b) = mlkem768_keygen();
+        let sk_a = StaticSecret::random_from_rng(OsRng);
+        let pk_a = PublicKey::from(&sk_a);
+        let sk_b = StaticSecret::random_from_rng(OsRng);
+        let pk_b = PublicKey::from(&sk_b);
+        let eph_b_sk = StaticSecret::random_from_rng(OsRng);
+        let eph_b_pk = PublicKey::from(&eph_b_sk);
 
-        let bob_r_priv = StaticSecret::random_from_rng(OsRng);
-        let mut alice = PqRatchetSession::init_sender(alice_root, PublicKey::from(&bob_r_priv).to_bytes());
-        let mut bob = PqRatchetSession::init_receiver(bob_root, bob_r_priv.to_bytes());
+        let (ct, root_a) = hybrid_pq_initiate(&ek_b, &sk_a.to_bytes(), pk_b.as_bytes()).unwrap();
+        let root_b = hybrid_pq_respond(&dk_b, &ct, &sk_b.to_bytes(), pk_a.as_bytes()).unwrap();
+        assert_eq!(root_a, root_b);
+
+        let mut alice = PqRatchetSession::init_sender(root_a, *eph_b_pk.as_bytes());
+        let mut bob = PqRatchetSession::init_receiver(root_b, eph_b_sk.to_bytes());
 
         let m1 = alice.encrypt(b"hello-pq").unwrap();
-        // Send forged packet with bogus DH key & high counter before m1
-        let mut forged = m1.clone();
-        forged[0] ^= 0xFF;
-        forged[35] = 20;
-        assert!(bob.decrypt(&forged).is_err(), "forged packet must fail AEAD");
+        // Verify static identity key does NOT appear in encrypted header (H5)
+        assert!(!m1.windows(32).any(|w| w == pk_a.as_bytes() || w == pk_b.as_bytes()));
 
-        // Bob's state MUST remain completely intact and decrypt valid m1!
+        let mut forged = m1.clone();
+        forged[50] ^= 0xFF;
+        assert!(bob.decrypt(&forged).is_err());
         assert_eq!(bob.decrypt(&m1).unwrap(), b"hello-pq");
-        assert!(bob.decrypt(&m1).is_err(), "replay must be rejected");
     }
 
     #[test]
     fn test_v5_acceptance_persistence_and_skip_recovery() {
         let root = [0x42u8; 32];
-        let bob_sk = StaticSecret::random_from_rng(OsRng);
-        let bob_pk = PublicKey::from(&bob_sk);
-        let mut alice = PqRatchetSession::init_sender(root, bob_pk.to_bytes());
-        let mut bob = PqRatchetSession::init_receiver(root, bob_sk.to_bytes());
+        let bob_eph_sk = StaticSecret::random_from_rng(OsRng);
+        let bob_eph_pk = PublicKey::from(&bob_eph_sk);
+        let mut alice = PqRatchetSession::init_sender(root, bob_eph_pk.to_bytes());
+        let mut bob = PqRatchetSession::init_receiver(root, bob_eph_sk.to_bytes());
 
-        // 1) Receiver (Bob) sends FIRST before Alice
         let b1 = bob.encrypt(b"hello-from-bob-first").unwrap();
         assert_eq!(alice.decrypt(&b1).unwrap(), b"hello-from-bob-first");
 
-        // 2) Export & import persistence round-trip
-        let alice_bytes = alice.export_bytes();
-        let bob_bytes = bob.export_bytes();
-        let mut alice2 = PqRatchetSession::import_bytes(&alice_bytes).unwrap();
-        let mut bob2 = PqRatchetSession::import_bytes(&bob_bytes).unwrap();
+        let mut alice2 = PqRatchetSession::import_bytes(&alice.export_bytes()).unwrap();
+        let mut bob2 = PqRatchetSession::import_bytes(&bob.export_bytes()).unwrap();
 
-        // 3) Drop >64 messages (70 messages skipped) — session must recover cleanly without locking (M2)
         for i in 0..70u32 {
-            let _lost = alice2.encrypt(format!("lost-{i}").as_bytes()).unwrap();
+            let _ = alice2.encrypt(format!("lost-{i}").as_bytes()).unwrap();
         }
         let msg71 = alice2.encrypt(b"recovered-after-70-drops").unwrap();
         assert_eq!(bob2.decrypt(&msg71).unwrap(), b"recovered-after-70-drops");

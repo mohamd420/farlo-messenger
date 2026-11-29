@@ -158,6 +158,7 @@ private fun avatarBrushFor(id: String): Brush =
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (HardwareKeystore.isScreenSecurityEnabled(this)) { window.setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE, android.view.WindowManager.LayoutParams.FLAG_SECURE) }
         val initialChat = intent?.getStringExtra("open_chat_id")
         setContent {
             var darkTheme by remember { mutableStateOf(HardwareKeystore.isDarkMode(this)) }
@@ -268,6 +269,12 @@ fun ChatApp(
     val conversations by ChatRepository.conversations.collectAsState()
     val savedPeers by ChatRepository.savedPeers.collectAsState()
     val nicknames by ChatRepository.nicknames.collectAsState()
+    val myDisplayName by ChatRepository.myDisplayName.collectAsState()
+    val peerProfileNames: Map<String, String> by ChatRepository.peerProfileNames.collectAsState(initial = emptyMap())
+    val hiddenChats by ChatRepository.hiddenChats.collectAsState()
+    var homeTab by remember { mutableIntStateOf(0) }
+    var showChatInfoDialog by remember { mutableStateOf(false) }
+    var confirmChatAction by remember { mutableStateOf<String?>(null) }
     val dtnQueuedCount by ChatRepository.dtnQueuedCount.collectAsState()
     val blockedPeers by ChatRepository.blockedPeers.collectAsState()
     val groups by ChatRepository.groups.collectAsState()
@@ -437,8 +444,60 @@ fun ChatApp(
         runCatching { ContextCompat.startForegroundService(context, intent) }
     }
 
+    var showQrSourceDialog by remember { mutableStateOf(false) }
+    val handleQrPayload: (String) -> Unit = hqr@{ rawIn ->
+        if (rawIn.startsWith("GRP|")) {
+            val gid = ChatRepository.joinGroupFromCode(context, rawIn)
+            if (gid != null) {
+                activeChatId = gid
+                BleManager.setStatus("تم الانضمام للمجموعة بنجاح")
+            }
+            return@hqr
+        }
+        val splitIdx = rawIn.indexOf(':')
+        val clean = (if (splitIdx > 0) rawIn.substring(0, splitIdx) else rawIn).trim().uppercase()
+        if (clean.startsWith("DC-")) {
+            val keyOk = if (splitIdx > 0) {
+                val kp = rawIn.substring(splitIdx + 1).trim().split('.')
+                val xPk = runCatching { Base64.decode(kp[0], Base64.NO_WRAP) }.getOrNull()
+                val edPk = kp.getOrNull(1)?.let { runCatching { Base64.decode(it, Base64.NO_WRAP) }.getOrNull() }
+                xPk != null && edPk != null && HardwareKeystore.savePeerKeysV5(context, clean, xPk, edPk)
+            } else false
+            if (!keyOk) {
+                val msg = com.desertcomm.ui.SadaStrings.tr("⚠️ تم رفض QR: المفتاح لا يطابق $clean أو قديم (حدّث التطبيق لدى الطرف الآخر)", "⚠️ QR rejected: key mismatch or legacy QR")
+                BleManager.setStatus(msg)
+                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+                return@hqr
+            }
+            ChatRepository.savePeer(context, clean)
+            activeChatId = clean
+            BleManager.setStatus("تمت إضافة $clean عبر QR بنجاح")
+        } else {
+            val msg = com.desertcomm.ui.SadaStrings.tr("رمز QR غير تابع لـ Farlo", "Invalid Farlo QR code")
+            BleManager.setStatus(msg)
+            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+    val qrImagePickerLauncher = rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            val decoded = QrHelper.decodeQrFromUri(context, uri)?.trim()
+            if (decoded.isNullOrBlank()) {
+                val msg = com.desertcomm.ui.SadaStrings.tr("تعذّر قراءة رمز QR من الصورة", "Could not read QR code from image")
+                BleManager.setStatus(msg)
+                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+            } else {
+                handleQrPayload(decoded)
+            }
+        }
+    }
     val qrScanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
         val rawIn = result.contents?.trim() ?: return@rememberLauncherForActivityResult
+        handleQrPayload(rawIn)
+        val scannedId = rawIn.substringBefore(':').trim().uppercase()
+        if (scannedId.startsWith("DC-") && HardwareKeystore.getPeerPublicKey(context, scannedId) != null) {
+            SafetyNumberHelper.setPeerVerified(context, scannedId, true)
+        }
+        return@rememberLauncherForActivityResult
         if (rawIn.startsWith("GRP|")) {
             val gid = ChatRepository.joinGroupFromCode(context, rawIn)
             if (gid != null) {
@@ -451,9 +510,11 @@ fun ChatApp(
         val clean = (if (splitIdx > 0) rawIn.substring(0, splitIdx) else rawIn).trim().uppercase()
         if (clean.startsWith("DC-")) {
             val keyOk = if (splitIdx > 0) {
-                val pk = runCatching { Base64.decode(rawIn.substring(splitIdx + 1).trim(), Base64.NO_WRAP) }.getOrNull()
-                pk != null && pk.size == 32 && HardwareKeystore.savePeerPublicKey(context, clean, pk)
-            } else true
+                val kp = rawIn.substring(splitIdx + 1).trim().split(".", limit = 2)
+                val xPk = runCatching { Base64.decode(kp[0], Base64.NO_WRAP) }.getOrNull()
+                val edPk = kp.getOrNull(1)?.let { runCatching { Base64.decode(it, Base64.NO_WRAP) }.getOrNull() }
+                xPk != null && edPk != null && HardwareKeystore.savePeerKeysV5(context, clean, xPk, edPk)
+            } else false
             if (!keyOk) {
                 BleManager.setStatus(com.desertcomm.ui.SadaStrings.tr("⚠️ تم رفض QR: المفتاح لا يطابق $clean أو يختلف عن المفتاح المثبّت مسبقاً", "⚠️ QR rejected: key mismatch for $clean or conflicts with pinned key"))
                 return@rememberLauncherForActivityResult
@@ -590,7 +651,7 @@ fun ChatApp(
                             HardwareKeystore.setTorProxyEnabled(context, on)
                             if (on) {
                                 android.widget.Toast.makeText(context, SadaStrings.tr("جاري تشغيل نواة Tor المدمجة (10-20 ثانية)...", "Starting built-in Tor (10-20s)..."), android.widget.Toast.LENGTH_LONG).show()
-                                com.desertcomm.p2p.EmbeddedTorManager.start(context) { p -> OnlineBlindRelay.setTorEnabled(true, p) }
+                                com.desertcomm.p2p.OnlineBlindRelay.setTorRequired(true); com.desertcomm.p2p.EmbeddedTorManager.start(context) { p -> OnlineBlindRelay.setTorEnabled(true, p) }
                             } else {
                                 com.desertcomm.p2p.EmbeddedTorManager.stop(context)
                                 OnlineBlindRelay.setTorEnabled(false)
@@ -610,7 +671,24 @@ fun ChatApp(
                             }
                         })
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    var myNameDraft by remember(myDisplayName) { mutableStateOf(myDisplayName) }
+                        OutlinedTextField(
+                            value = myNameDraft,
+                            onValueChange = { myNameDraft = it.take(40) },
+                            label = { Text(SadaStrings.tr("الاسم الأساسي (يظهر للأصدقاء والمجموعات)", "Display Name (synced to peers & groups)")) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Button(
+                            onClick = {
+                                ChatRepository.setMyDisplayName(context, myNameDraft)
+                                android.widget.Toast.makeText(context, SadaStrings.tr("تم حفظ ومزامنة الاسم الأساسي", "Display name saved & synced"), android.widget.Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(SadaStrings.tr("حفظ ومزامنة الاسم", "Save & Sync Name")) }
+                        Spacer(Modifier.height(8.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text(SadaStrings.current().darkMode)
                         Switch(checked = isDarkMode, onCheckedChange = onToggleDarkMode)
                     }
@@ -681,6 +759,164 @@ fun ChatApp(
         )
     }
 
+    if (showChatInfoDialog && activeChatId != null) {
+        val infoChat = activeChatId!!
+        val isGrp = infoChat.startsWith("GRP-")
+        val infoTitle = nicknames[infoChat] ?: groups[infoChat] ?: peerProfileNames[infoChat.uppercase()] ?: infoChat
+        val syncedPeerName = peerProfileNames[infoChat.uppercase()]
+        var nickEdit by remember(infoChat) { mutableStateOf(nicknames[infoChat] ?: "") }
+        val isVer = com.desertcomm.security.SafetyNumberHelper.isPeerVerified(context, infoChat)
+        AlertDialog(
+            onDismissRequest = { showChatInfoDialog = false },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(modifier = Modifier.size(40.dp).clip(CircleShape).background(avatarBrushFor(infoChat)), contentAlignment = Alignment.Center) {
+                        Text(infoTitle.take(2), color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column {
+                        Text(infoTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val sub = if (isGrp) {
+                            SadaStrings.tr("مجموعة مشفّرة • الحقبة #${HardwareKeystore.getGroupEpoch(context, infoChat)}", "Encrypted Group • Epoch #${HardwareKeystore.getGroupEpoch(context, infoChat)}")
+                        } else if (isVer) {
+                            SadaStrings.tr("جهة اتصال موثّقة ✓", "Verified Contact ✓")
+                        } else {
+                            SadaStrings.tr("محادثة مشفّرة (E2EE)", "Encrypted Chat (E2EE)")
+                        }
+                        Text(sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                    }
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!isGrp && !syncedPeerName.isNullOrBlank()) {
+                        Text(SadaStrings.tr("الاسم الأساسي: $syncedPeerName", "Display Name: $syncedPeerName"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable {
+                        val cm = context.getSystemService(ClipboardManager::class.java)
+                        cm?.setPrimaryClip(ClipData.newPlainText("FarloID", infoChat))
+                        android.widget.Toast.makeText(context, SadaStrings.tr("تم نسخ المعرّف", "ID copied"), android.widget.Toast.LENGTH_SHORT).show()
+                    }.padding(4.dp)) {
+                        Text(infoChat, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.outline)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(
+                            value = nickEdit,
+                            onValueChange = { nickEdit = it.take(40) },
+                            label = { Text(SadaStrings.tr("الاسم المستعار", "Nickname")) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(onClick = {
+                            ChatRepository.setNickname(context, infoChat, nickEdit)
+                            android.widget.Toast.makeText(context, SadaStrings.tr("تم تحديث الاسم", "Name updated"), android.widget.Toast.LENGTH_SHORT).show()
+                        }) { Text(SadaStrings.tr("حفظ", "Save")) }
+                    }
+                    HorizontalDivider()
+                    OutlinedButton(onClick = { showChatInfoDialog = false; showSafetyDialog = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text(SadaStrings.tr("عرض رقم الأمان", "View Safety Number"))
+                    }
+                    if (isGrp) {
+                        OutlinedButton(onClick = { showChatInfoDialog = false; showGroupQrForId = infoChat }, modifier = Modifier.fillMaxWidth()) {
+                            Text(SadaStrings.tr("دعوة أعضاء (QR / صورة)", "Invite Members (QR / Image)"))
+                        }
+                        OutlinedButton(onClick = {
+                            showChatInfoDialog = false
+                            val ep = ChatRepository.rotateGroupKey(context, infoChat)
+                            BleManager.setStatus(SadaStrings.tr("تم تدوير مفتاح المجموعة إلى الحقبة #$ep", "Group key rotated to Epoch #$ep"))
+                            showGroupQrForId = infoChat
+                        }, modifier = Modifier.fillMaxWidth()) {
+                            Text(SadaStrings.tr("تدوير مفتاح المجموعة (Epoch)", "Rotate Group Key (Epoch)"))
+                        }
+                    }
+                    OutlinedButton(onClick = { showChatInfoDialog = false; confirmChatAction = "clear_chat" }, modifier = Modifier.fillMaxWidth()) {
+                        Text(SadaStrings.tr("مسح سجل المحادثة فقط", "Clear Chat History Only"))
+                    }
+                    if (isGrp) {
+                        Button(
+                            onClick = { showChatInfoDialog = false; confirmChatAction = "leave_group" },
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(SadaStrings.tr("مغادرة المجموعة", "Leave Group")) }
+                    } else {
+                        OutlinedButton(onClick = { showChatInfoDialog = false; confirmChatAction = "delete_chat" }, modifier = Modifier.fillMaxWidth()) {
+                            Text(SadaStrings.tr("حذف المحادثة (مع إبقاء جهة الاتصال)", "Delete Chat (Keep Contact)"))
+                        }
+                        Button(
+                            onClick = { showChatInfoDialog = false; confirmChatAction = "remove_contact" },
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(SadaStrings.tr("حذف جهة الاتصال نهائياً", "Remove Contact Permanently")) }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showChatInfoDialog = false }) { Text(SadaStrings.current().close) } }
+        )
+    }
+
+    if (confirmChatAction != null && activeChatId != null) {
+        val act = confirmChatAction!!
+        val targetId = activeChatId!!
+        val titleTxt = when (act) {
+            "leave_group" -> SadaStrings.tr("مغادرة المجموعة؟", "Leave Group?")
+            "delete_chat" -> SadaStrings.tr("حذف المحادثة؟", "Delete Chat?")
+            "remove_contact" -> SadaStrings.tr("حذف جهة الاتصال نهائياً؟", "Remove Contact Permanently?")
+            else -> SadaStrings.tr("مسح سجل المحادثة؟", "Clear Chat History?")
+        }
+        val bodyTxt = when (act) {
+            "leave_group" -> SadaStrings.tr("سيتم إشعار الأعضاء بمغادرتك وحذف مفتاح المجموعة ورسائلها من جهازك.", "Members will be notified and the group key and history will be removed from this device.")
+            "delete_chat" -> SadaStrings.tr("ستُحذف الرسائل وتختفي المحادثة من الدردشات، لكن سيبقى الصديق باسمه ومفاتيحه في تبويب «جهات الاتصال».", "Messages will be cleared and hidden from Chats, while the contact stays saved in Contacts.")
+            "remove_contact" -> SadaStrings.tr("سيتم حذف المحادثة وإزالة جهة الاتصال من السجل نهائياً.", "Chat history will be cleared and this contact will be permanently removed.")
+            else -> SadaStrings.tr("سيتم مسح جميع الرسائل والوسائط من جهازك فقط مع إبقاء المحادثة مفتوحة.", "All messages and media will be cleared on this device only.")
+        }
+        AlertDialog(
+            onDismissRequest = { confirmChatAction = null },
+            title = { Text(titleTxt) },
+            text = { Text(bodyTxt) },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        confirmChatAction = null
+                        when (act) {
+                            "leave_group" -> { ChatRepository.leaveGroup(context, targetId, sendMode); activeChatId = null }
+                            "delete_chat" -> { ChatRepository.deleteChatKeepContact(context, targetId); activeChatId = null }
+                            "remove_contact" -> { ChatRepository.removeContactPermanently(context, targetId); activeChatId = null }
+                            "clear_chat" -> { ChatRepository.clearChatHistory(context, targetId) }
+                        }
+                    }
+                ) { Text(SadaStrings.tr("تأكيد", "Confirm")) }
+            },
+            dismissButton = { TextButton(onClick = { confirmChatAction = null }) { Text(SadaStrings.current().cancel) } }
+        )
+    }
+
+    if (showQrSourceDialog) {
+        AlertDialog(
+            onDismissRequest = { showQrSourceDialog = false },
+            title = { Text(SadaStrings.tr("إضافة عبر QR", "Add via QR")) },
+            text = { Text(SadaStrings.tr("اختر مسح الرمز بالكاميرا أو استيراد صورة بطاقة QR من الاستوديو.", "Scan with camera or import a QR card image from gallery.")) },
+            confirmButton = {
+                Button(onClick = {
+                    showQrSourceDialog = false
+                    val opts = ScanOptions().apply {
+                        setPrompt(SadaStrings.tr("امسح رمز QR لإضافة صديق أو مجموعة", "Scan QR to add friend or group"))
+                        setBeepEnabled(true)
+                        setOrientationLocked(false)
+                    }
+                    qrScanLauncher.launch(opts)
+                }) { Text(SadaStrings.tr("مسح بالكاميرا", "Camera")) }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = {
+                    showQrSourceDialog = false
+                    qrImagePickerLauncher.launch("image/*")
+                }) { Text(SadaStrings.tr("استيراد من صورة", "From Image")) }
+            }
+        )
+    }
+
     if (showMyQrDialog) {
         val code = ChatRepository.getShareableContactCode()
         val qrBmp = remember(code) { QrHelper.generateQrBitmap(code, 600) }
@@ -698,6 +934,13 @@ fun ChatApp(
                     }
                     Spacer(Modifier.height(8.dp))
                     Text(SadaStrings.tr("امسح هذا الرمز لإضافة هاتفك بمفتاحه الفريد", "Scan this QR code to add your device and public key"), style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(onClick = {
+                        val ok = QrHelper.shareQrImage(context, myId, code)
+                        if (!ok) android.widget.Toast.makeText(context, SadaStrings.tr("تعذّرت مشاركة صورة QR", "Failed to share QR image"), android.widget.Toast.LENGTH_SHORT).show()
+                    }) {
+                        Text(SadaStrings.tr("مشاركة البطاقة كصورة", "Share QR as Image"))
+                    }
                 }
             },
             confirmButton = {
@@ -737,6 +980,11 @@ fun ChatApp(
                         BleManager.setStatus("تم نسخ كود دعوة المجموعة")
                         showGroupQrForId = null
                     }) { Text(SadaStrings.tr("نسخ الكود", "Copy Code")) }
+                    Spacer(Modifier.width(6.dp))
+                    OutlinedButton(onClick = {
+                        val ok = QrHelper.shareQrImage(context, groups[gid] ?: gid, gCode)
+                        if (!ok) android.widget.Toast.makeText(context, SadaStrings.tr("تعذّرت مشاركة صورة QR", "Share Group QR failed"), android.widget.Toast.LENGTH_SHORT).show()
+                    }) { Text(SadaStrings.tr("مشاركة كصورة", "Image")) }
                 }
             },
             dismissButton = { TextButton(onClick = { showGroupQrForId = null }) { Text(SadaStrings.current().close) } }
@@ -798,9 +1046,11 @@ fun ChatApp(
                         val clean = (if (splitIdx > 0) rawIn.substring(0, splitIdx) else rawIn).trim().uppercase()
                         if (clean.startsWith("DC-")) {
                             val keyOk = if (splitIdx > 0) {
-                                val pk = runCatching { Base64.decode(rawIn.substring(splitIdx + 1).trim(), Base64.NO_WRAP) }.getOrNull()
-                                pk != null && pk.size == 32 && HardwareKeystore.savePeerPublicKey(context, clean, pk)
-                            } else true
+                                val kp = rawIn.substring(splitIdx + 1).trim().split(".", limit = 2)
+                                val xPk = runCatching { Base64.decode(kp[0], Base64.NO_WRAP) }.getOrNull()
+                                val edPk = kp.getOrNull(1)?.let { runCatching { Base64.decode(it, Base64.NO_WRAP) }.getOrNull() }
+                                xPk != null && edPk != null && HardwareKeystore.savePeerKeysV5(context, clean, xPk, edPk)
+                            } else false
                             if (!keyOk) {
                                 BleManager.setStatus(com.desertcomm.ui.SadaStrings.tr("⚠️ تم رفض الكود: المفتاح لا يطابق $clean أو يختلف عن المفتاح المثبّت مسبقاً", "⚠️ Code rejected: key mismatch for $clean or conflicts with pinned key"))
                             } else {
@@ -1227,9 +1477,17 @@ fun ChatApp(
     val currentChat = activeChatId
     if (currentChat == null) {
         val filteredChats = allChatIds.filter { id ->
+            if (hiddenChats.contains(id.uppercase())) return@filter false
             val q = searchQuery.trim()
-            q.isEmpty() || id.contains(q, ignoreCase = true) || (nicknames[id]?.contains(q, ignoreCase = true) == true)
-        }.sortedWith(
+            val pName = peerProfileNames[id.uppercase()]
+            q.isEmpty() || id.contains(q, ignoreCase = true) || (nicknames[id]?.contains(q, ignoreCase = true) == true) || (pName?.contains(q, ignoreCase = true) == true)
+        }
+        val contactsList = savedPeers.filter { id ->
+            if (id.startsWith("GRP-")) return@filter false
+            val q = searchQuery.trim()
+            val pName = peerProfileNames[id.uppercase()]
+            q.isEmpty() || id.contains(q, ignoreCase = true) || (nicknames[id]?.contains(q, ignoreCase = true) == true) || (pName?.contains(q, ignoreCase = true) == true)
+        }.sortedBy { (nicknames[it] ?: peerProfileNames[it.uppercase()] ?: it).lowercase() }.sortedWith(
             compareByDescending<String> { chatLastActivity[it] ?: 0L }
                 .thenByDescending { conversations[it]?.lastOrNull()?.timeText ?: "" }
         )
@@ -1283,7 +1541,7 @@ fun ChatApp(
                                         setBeepEnabled(true)
                                         setOrientationLocked(false)
                                     }
-                                    qrScanLauncher.launch(opts)
+                                    showQrSourceDialog = true
                                 }) {
                                     Icon(Icons.Filled.QrCodeScanner, contentDescription = "مسح QR")
                                 }
@@ -1317,8 +1575,76 @@ fun ChatApp(
                 }
             }
         ) { padding ->
-            if (filteredChats.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+            Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+                TabRow(selectedTabIndex = homeTab, containerColor = MaterialTheme.colorScheme.surface) {
+                    Tab(
+                        selected = homeTab == 0,
+                        onClick = { homeTab = 0 },
+                        text = { Text(SadaStrings.tr("الدردشات (${filteredChats.size})", "Chats (${filteredChats.size})"), fontWeight = FontWeight.SemiBold) }
+                    )
+                    Tab(
+                        selected = homeTab == 1,
+                        onClick = { homeTab = 1 },
+                        text = { Text(SadaStrings.tr("جهات الاتصال (${contactsList.size})", "Contacts (${contactsList.size})"), fontWeight = FontWeight.SemiBold) }
+                    )
+                }
+                if (homeTab == 1) {
+                    if (contactsList.isEmpty()) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
+                                Text(SadaStrings.tr("لا توجد جهات اتصال محفوظة بعد", "No saved contacts yet"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                Spacer(Modifier.height(4.dp))
+                                Text(SadaStrings.tr("امسح رمز QR لإضافة صديق — سيبقى محفوظاً هنا حتى لو حذفت المحادثة", "Scan a QR code to add a friend — they stay here even if you delete the chat"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                            }
+                        }
+                    } else {
+                        LazyColumn(modifier = Modifier.fillMaxSize()) {
+                            items(contactsList, key = { "contact_$it" }) { peerId ->
+                                val cName = nicknames[peerId] ?: peerProfileNames[peerId.uppercase()] ?: peerId
+                                val syncedSub = peerProfileNames[peerId.uppercase()]
+                                val isVer = com.desertcomm.security.SafetyNumberHelper.isPeerVerified(context, peerId)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            ChatRepository.unhideChat(context, peerId)
+                                            activeChatId = peerId
+                                            homeTab = 0
+                                        }
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier.size(44.dp).clip(CircleShape).background(avatarBrushFor(peerId)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(cName.take(2), color = Color.White, fontWeight = FontWeight.Bold)
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(cName, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            if (isVer) {
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("✓", color = MaterialTheme.colorScheme.tertiary, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                        val subLine = if (syncedSub != null && syncedSub != cName) "$syncedSub • ${peerId.take(14)}..." else "${peerId.take(18)}..."
+                                        Text(subLine, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    IconButton(onClick = {
+                                        ChatRepository.removeContactPermanently(context, peerId)
+                                        android.widget.Toast.makeText(context, SadaStrings.tr("تم حذف جهة الاتصال", "Contact removed"), android.widget.Toast.LENGTH_SHORT).show()
+                                    }) {
+                                        Icon(Icons.Filled.Delete, contentDescription = SadaStrings.tr("حذف جهة الاتصال", "Remove Contact"), tint = MaterialTheme.colorScheme.error)
+                                    }
+                                }
+                                HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                            }
+                        }
+                    }
+                } else if (filteredChats.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(SadaStrings.current().noChats, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.height(4.dp))
@@ -1326,16 +1652,16 @@ fun ChatApp(
                     }
                 }
             } else {
-                LazyColumn(modifier = Modifier.fillMaxSize().padding(padding)) {
+                LazyColumn(modifier = Modifier.fillMaxSize()) {
                     items(filteredChats, key = { it }) { chatId ->
                         val alias = nicknames[chatId]
-                        val displayName = alias ?: chatId
+                        val displayName = alias ?: groups[chatId] ?: peerProfileNames[chatId.uppercase()] ?: chatId
                         val lastObj = conversations[chatId]?.lastOrNull()
                         val preview = when {
-                            lastObj == null -> "محادثة مشفرة من طرف لطرف"
-                            lastObj.text.startsWith("VOICE:") -> "رسالة صوتية"
-                            lastObj.text.startsWith("IMG:") -> "صورة"
-                            lastObj.text.startsWith("LOC:") -> "موقع جغرافي"
+                            lastObj == null -> SadaStrings.tr("محادثة مشفرة من طرف لطرف", "End-to-end encrypted chat")
+                            lastObj.text.startsWith("VOICE:") -> SadaStrings.tr("رسالة صوتية", "Voice message")
+                            lastObj.text.startsWith("IMG:") -> SadaStrings.tr("صورة", "Photo")
+                            lastObj.text.startsWith("LOC:") -> SadaStrings.tr("موقع جغرافي", "Location")
                             else -> lastObj.text
                         }
                         val nearbyPeer = peers.firstOrNull { it.id == chatId }
@@ -1425,11 +1751,12 @@ fun ChatApp(
                     }
                 }
             }
+            }
         }
     } else {
         // ===================== شاشة المحادثة الفردية الأسطورية =====================
         val alias = nicknames[currentChat]
-        val displayName = alias ?: currentChat
+        val displayName = alias ?: groups[currentChat] ?: peerProfileNames[currentChat.uppercase()] ?: currentChat
         val chatMessages = (conversations[currentChat] ?: emptyList()).filterNot { it.text.startsWith("WEBRTC_") || it.text.startsWith("PTT_LIVE|") || it.text.startsWith("CALL_") }
         val nearbyPeer = peers.firstOrNull { it.id == currentChat }
         val listState = rememberLazyListState()
@@ -1460,6 +1787,7 @@ fun ChatApp(
                         IconButton(onClick = { activeChatId = null }) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع")
                         }
+                        Row(modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable { showChatInfoDialog = true }.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             modifier = Modifier.size(42.dp).clip(CircleShape).background(avatarBrushFor(currentChat)),
                             contentAlignment = Alignment.Center
@@ -1482,6 +1810,7 @@ fun ChatApp(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        }
                         if (nearbyPeer != null && !isSecure) {
                             TextButton(onClick = { BleManager.connectToDevice(context, nearbyPeer.device) }) { Text(SadaStrings.tr("اتصال", "Connect")) }
                         }
@@ -1494,6 +1823,20 @@ fun ChatApp(
                                     DropdownMenuItem(
                                         text = { Text(SadaStrings.tr("دعوة أعضاء عبر QR", "Invite via QR")) },
                                         onClick = { showChatMenu = false; showGroupQrForId = currentChat }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(SadaStrings.tr("تدوير مفتاح المجموعة (Epoch)", "Rotate Group Key (Epoch)")) },
+                                            onClick = {
+                                                showChatMenu = false
+                                                val ep = ChatRepository.rotateGroupKey(context, currentChat)
+                                                BleManager.setStatus(SadaStrings.tr("تم تدوير مفتاح المجموعة إلى الحقبة #$ep — شارك QR الجديد مع الأعضاء", "Group key rotated to Epoch #$ep — share new QR"))
+                                                showGroupQrForId = currentChat
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(SadaStrings.tr("مغادرة المجموعة", "Leave Group"), color = MaterialTheme.colorScheme.error) },
+                                            onClick = { showChatMenu = false; confirmChatAction = "leave_group"
+                                            }
                                     )
                                 }
                                 DropdownMenuItem(

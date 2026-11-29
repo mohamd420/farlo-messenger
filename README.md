@@ -1,46 +1,31 @@
-<p align="center">
-  <img src="docs/icon.png" width="110" alt="Farlo Logo" />
-</p>
+# Farlo Messenger (v5.0.0)
 
-<p align="center">
-  <img src="docs/photo_2026-11-26_21-53-48.jpg" width="190" />
-  <img src="docs/photo_2026-11-26_21-54-25.jpg" width="190" />
-  <img src="docs/photo_2026-11-26_21-54-41.jpg" width="190" />
-  <img src="docs/photo_2026-11-26_21-54-46.jpg" width="190" />
-</p>
-# Farlo — Hybrid Off-Grid & Decentralized E2EE Messenger
+**Farlo** is a 100% open-source (`GPL-3.0`), self-contained Android + Rust end-to-end encrypted messenger designed to work both **globally over Nostr relays (with optional fail-closed Embedded Tor)** and **completely off-grid via Bluetooth LE (L2CAP) + Blind-Hop DTN** — with zero central servers and zero Google Play Services dependencies.
 
-**Farlo** is an open-source, resilient Android + Rust messaging platform engineered to work seamlessly **with or without internet**. It combines a **Rust cryptographic & DTN core (`desertcomm-v3`)** with **BLE/Wi-Fi Direct multi-hop blind relaying** for off-grid environments and **NIP-59 Nostr Multi-Relay** + **WebRTC Opus** for global online communication.
+## Key Security & Architecture Highlights (v5.0.0)
+- **100% Open-Source Rust Cryptography (`libdesertcomm_v3.so`)**: Built directly from `desertcomm-v3`; all legacy proprietary binaries have been removed.
+- **128-Bit Key-Bound Identities**: `DC-{32hex}` IDs cryptographically derived from `BLAKE3(Ed25519 || X25519)` with strict key pinning on QR scan/import.
+- **Hybrid Post-Quantum 1-to-1 E2EE (`PQR2:`)**: `ML-KEM-768 + X25519` Double Ratchet with encrypted ratchet headers (`BLAKE3` XOF + `ChaCha20-Poly1305` AAD), zero cleartext sender metadata, synchronous state persistence, and bounded DoS-safe skip cache (`MAX_SKIP = 64`).
+- **Ratcheted Group E2EE (`GRP2:`)**: Independent per-sender `BLAKE3` ratchet chains for Forward Secrecy, manual **Epoch Key Rotation** to isolate departed members, **Leave Group** support, and deterministic Group Safety Numbers.
+- **Canonical Signatures & Anti-Replay (`MSG2|v5`)**: Every 1-to-1 and group message is `Ed25519`-signed over sender, scope, message UID, timestamp (`24h` window), and body, with persistent ordered FIFO deduplication.
+- **Signed Off-Grid BLE + Blind-Hop DTN**: 128-byte `Ed25519`-signed BLE L2CAP handshake, automatic nearby peer/relay discovery (`15-byte` beacon), and 24h DTN store-and-forward preserved until signed `ACK`.
+- **Fail-Closed Embedded Tor**: Blocks direct WebSocket connections until the embedded Tor SOCKS5 proxy is ready.
+- **Privacy & UX**: `FLAG_SECURE` screen protection (toggleable in Settings), shareable QR PNG cards & gallery QR import, separate **Chats** and **Contacts** tabs, WhatsApp/Telegram-style Chat/Group Info sheet, synced Display Names, media vault deletion on message delete, and full Arabic / English bilingual UI.
 
-## Core Features
-- **True Off-Grid Multi-Hop Mesh (DTN Blind Relay)**: Messages are encrypted in Rust (`ChaCha20-Poly1305` / `X25519`), stored up to 24h, and silently relayed hop-by-hop across nearby Android devices via Bluetooth LE, Wi-Fi Direct, and LAN Mesh without intermediary devices ever seeing sender, recipient, or content.
-- **Decentralized Global Transport (NIP-59 Nostr Multi-Relay)**: Zero-dependency pure-Kotlin BIP-340 Schnorr (Jacobian `secp256k1`) broadcasting across multiple independent Nostr relays (`kind = 1059`) with optional Self-Hosted Relay (`docker-compose.yml`).
-- **Encrypted Media, Voice & Calls**:
-  - E2EE HD Photos (pre-send preview, auto-download, pinch-to-zoom), Files & Videos (native Open/Save/Share via `FileProvider`).
-  - 24-bar interactive acoustic waveform player with seek & `1.0x / 1.5x / 2.0x` playback speed.
-  - Hold-to-Talk Walkie-Talkie (`PTT`) for 1-to-1 and Group chats (online & offline BLE).
-  - Encrypted WebRTC (`Opus` + `DTLS-SRTP`) voice calls with proximity sensor support.
-- **Built-in Tor (Zero Orbot Required)**: One-tap embedded Tor (	or-android) directly inside Settings to hide IP metadata and bypass censorship.
-- **Privacy & Security**: 30-digit **Safety Number** verification, native **Biometric Unlock**, **Disappearing Messages**, and cross-device **PBKDF2 + ChaCha20-Poly1305 Encrypted Backups (`.sadaenc`)**.
-- **Multilingual**: Automatic system language + live in-app switcher (**Arabic RTL, English, Auto**).
+See [PROTOCOL.md](PROTOCOL.md) for the full technical specification.
 
-## Repository Structure
-- `desertcomm-v3/` — 8-crate Rust cryptographic, RaptorQ FEC, and DTN bundle store (`arm64-v8a`).
-- `app-android/` — Jetpack Compose Android client (`minSdk 26`, R8 optimized).
-- `sada-server/` — One-command Docker Compose kit (`ntfy` + `nostr-rs-relay` + `coturn`).
+## Building from Source
 
-## Build Instructions
-1. Build Rust core (`arm64-v8a`) with `cargo-ndk` into `app-android/app/src/main/jniLibs/arm64-v8a/libdesertcomm_v3.so`.
-2. Run `./gradlew assembleDebug` (or configure `local.properties` for signed `assembleRelease`).
+### 1. Rust Core (`desertcomm-v3`)
 
-## Security Status (Public Beta)
+    cd desertcomm-v3
+    cargo test -p blind-crypto
+    RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384" cargo ndk -t arm64-v8a -o ../app-android/app/src/main/jniLibs build --release -p desertcomm-ffi
 
-Farlo v4.9 is an open-source **Public Beta** released for community testing and security review. It has **not yet undergone an independent third-party cryptographic audit**. For responsible disclosure and threat-model details, see `SECURITY.md` — **Public Beta (Not Independently Audited)**. First-contact identity pinning uses **Trust On First Use (TOFU)**; always verify Safety Numbers or scan QR codes out-of-band before treating a contact as verified..
+### 2. Android APK (`app-android`)
 
-## Roadmap (v5.0 & Beyond)
+    cd app-android
+    ./gradlew assembleRelease --no-daemon
 
-- **Cryptographic Upgrades**: Double Ratchet (Forward Secrecy & Post-Compromise Security) + ML-KEM (Kyber) post-quantum key exchange inside the Rust core, and strict key-exchange enforcement prior to first message.
-- **Decentralized Media**: Migration to Nostr **Blossom** servers for censorship-resistant encrypted media hosting.
-- **Cross-Platform**: iOS client sharing the same Rust cryptographic core via `UniFFI`.
-- **Off-Grid Expansion**: BLE-to-Internet blind gateway relays and optional **LoRa / Codec2** ultra-low-bitrate radio transport.
-- **Optional Privacy Ecosystem Integrations**: Exploring optional private peer-to-peer payments (e.g., Firo Lelantus Spark / Spark Names) while keeping Farlo 100% self-contained with zero external helper apps.
+## License
+Licensed under **GNU GPL v3.0**.

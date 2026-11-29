@@ -31,7 +31,7 @@ object EncryptedBackupManager {
         val strMap = JSONObject()
         val setMap = JSONObject()
         val boolMap = JSONObject()
-        val skipKeys = setOf("wrapped_dtn_key", "wrapped_dtn_iv", "wrapped_static_priv", "wrapped_static_iv", "wrapped_static_pub")
+        val skipKeys = setOf("wrapped_dtn_key", "wrapped_dtn_iv", "wrapped_static_priv", "wrapped_static_iv", "wrapped_static_pub", "static_pub_b64", "static_ed_pub_b64")
 
         prefs.all.forEach { (k, v) ->
             if (k in skipKeys) return@forEach

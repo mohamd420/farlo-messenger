@@ -47,9 +47,23 @@ object OnlineBlindRelay {
     private val pendingOkCallbacks = java.util.concurrent.ConcurrentHashMap<String, (Boolean) -> Unit>()
     private val recentEnvelopeMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
     @Volatile private var torEnabled: Boolean = false
+    @Volatile private var torRequired: Boolean = false
+    @Volatile private var torReadyPort: Int = -1
+
+    fun setTorRequired(required: Boolean) {
+        torRequired = required
+        if (required && torReadyPort <= 0) {
+            nostrSockets.values.forEach { runCatching { it.close(1000, "tor_wait") } }
+            nostrSockets.clear(); nostrConnected.clear()
+            ntfyWs?.close(1000, "tor_wait"); ntfyWs = null; ntfyConnected = false
+            updateConnectionState()
+        }
+    }
     @Volatile private var client: OkHttpClient = buildClient(false)
 
     fun setTorEnabled(useTor: Boolean, port: Int = EmbeddedTorManager.socksPort) {
+        torRequired = useTor
+        torReadyPort = if (useTor && port > 0) port else -1
         if (torEnabled == useTor && !useTor) return
         torEnabled = useTor
         client = buildClient(useTor, port)
@@ -173,6 +187,7 @@ object OnlineBlindRelay {
     }
 
     private fun connectSingleNostrRelay(relayUrl: String) {
+        if (torRequired && torReadyPort <= 0) return
         if (!enabled || !networkAvailable || subscribedTopics.isEmpty()) return
         val req = Request.Builder().url(relayUrl).build()
         val ws = client.newWebSocket(req, object : WebSocketListener() {
@@ -239,6 +254,7 @@ object OnlineBlindRelay {
     }
 
     private fun connectNtfyWebSocket() {
+        if (torRequired && torReadyPort <= 0) return
         if (!enabled || !networkAvailable || subscribedTopics.isEmpty()) return
         runCatching { ntfyWs?.cancel() }
         val wsBase = baseUrl.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://")

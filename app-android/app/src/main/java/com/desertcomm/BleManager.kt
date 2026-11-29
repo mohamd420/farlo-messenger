@@ -149,7 +149,7 @@ object BleManager {
         }
 
         if (!isAdvertising && localPsm > 0) {
-            val payload = "$myId|$localPsm".toByteArray(Charsets.UTF_8)
+            val payload = "${myId.take(11)}|$localPsm".toByteArray(Charsets.UTF_8)
             val settings = AdvertiseSettings.Builder()
                 .setAdvertiseMode(if (highPowerMode) AdvertiseSettings.ADVERTISE_MODE_BALANCED else AdvertiseSettings.ADVERTISE_MODE_LOW_POWER)
                 .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
@@ -243,7 +243,7 @@ object BleManager {
                     }
                     val payload = ByteArray(len)
                     input.readFully(payload)
-                    if (!isHandshakeCompleted && payload.size == 32) {
+                    if (!isHandshakeCompleted && payload.size == 128) {
                         onHandshakeReceived?.invoke(payload)
                     } else {
                         onDataReceived?.invoke(payload)
@@ -340,7 +340,7 @@ object BleManager {
         }
         if (isAdvertising && localPsm > 0 && myLocalId.isNotEmpty()) {
             stopAdvertising()
-            val payload = "$myLocalId|$localPsm".toByteArray(Charsets.UTF_8)
+            val payload = "${myLocalId.take(11)}|$localPsm".toByteArray(Charsets.UTF_8)
             val settings = AdvertiseSettings.Builder()
                 .setAdvertiseMode(if (highPowerMode) AdvertiseSettings.ADVERTISE_MODE_BALANCED else AdvertiseSettings.ADVERTISE_MODE_LOW_POWER)
                 .setTxPowerLevel(if (highPowerMode) AdvertiseSettings.ADVERTISE_TX_POWER_HIGH else AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM)
@@ -427,7 +427,7 @@ object BleManager {
             val parts = raw.split("|")
             val peerId = parts.getOrNull(0) ?: return
             val psm = parts.getOrNull(1)?.toIntOrNull() ?: return
-            if (!peerId.startsWith("DC-") || peerId == myLocalId) return
+            if (!peerId.startsWith("DC-") || peerId == myLocalId.take(11)) return
 
             val now = System.currentTimeMillis()
             val existing = _peers.value.firstOrNull { it.id == peerId }

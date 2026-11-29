@@ -128,6 +128,56 @@ object HardwareKeystore {
         prefs.edit().putStringSet("persisted_dtn_bundles", encoded).apply()
     }
 
+    fun isScreenSecurityEnabled(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean("screen_security_enabled", true)
+    }
+
+    fun getMyDisplayName(context: Context): String {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString("my_display_name", "")?.trim() ?: ""
+    }
+
+    fun setMyDisplayName(context: Context, name: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putString("my_display_name", name.trim().take(40)).apply()
+    }
+
+    fun getAllPeerProfileNames(context: Context): Map<String, String> {
+        val prefs = context.getSharedPreferences("farlo_profile_names", Context.MODE_PRIVATE)
+        val out = mutableMapOf<String, String>()
+        prefs.all.forEach { (k, v) -> if (v is String && v.isNotBlank()) out[k.uppercase()] = v }
+        return out
+    }
+
+    fun setPeerProfileName(context: Context, peerId: String, name: String) {
+        val clean = name.trim().take(40)
+        if (clean.isEmpty()) return
+        context.getSharedPreferences("farlo_profile_names", Context.MODE_PRIVATE).edit().putString(peerId.trim().uppercase(), clean).apply()
+    }
+
+    fun getHiddenChats(context: Context): Set<String> {
+        return (context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getStringSet("hidden_chats_v1", emptySet()) ?: emptySet()).map { it.uppercase() }.toSet()
+    }
+
+    fun hideChatFromList(context: Context, chatId: String): Set<String> {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val set = getHiddenChats(context).toMutableSet()
+        set.add(chatId.trim().uppercase())
+        prefs.edit().putStringSet("hidden_chats_v1", set).apply()
+        return set
+    }
+
+    fun unhideChat(context: Context, chatId: String): Set<String> {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val set = getHiddenChats(context).toMutableSet()
+        if (set.remove(chatId.trim().uppercase())) {
+            prefs.edit().putStringSet("hidden_chats_v1", set).apply()
+        }
+        return set
+    }
+
+    fun setScreenSecurityEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putBoolean("screen_security_enabled", enabled).apply()
+    }
+
     fun loadPersistedDtnBundles(context: Context): List<ByteArray> {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val raw = prefs.getStringSet("persisted_dtn_bundles", emptySet()) ?: emptySet()
@@ -283,6 +333,35 @@ object HardwareKeystore {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val b64 = prefs.getString("grp_key_${groupId.trim().uppercase()}", null) ?: return null
         return runCatching { Base64.decode(b64, Base64.NO_WRAP) }.getOrNull()?.takeIf { it.size == 32 }
+    }
+
+    fun getGroupEpoch(context: Context, groupId: String): Int {
+        val cleanId = groupId.trim().uppercase()
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getInt("grp_epoch_$cleanId", 1).coerceAtLeast(1)
+    }
+
+    fun rotateGroupKey(context: Context, groupId: String, newKey32: ByteArray, newEpoch: Int) {
+        val cleanId = groupId.trim().uppercase()
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val ed = prefs.edit()
+        prefs.all.keys.filter { it.startsWith("grp_chain_${cleanId}_") }.forEach { ed.remove(it) }
+        ed.putString("grp_key_$cleanId", Base64.encodeToString(newKey32, Base64.NO_WRAP))
+        ed.putInt("grp_epoch_$cleanId", newEpoch.coerceAtLeast(1))
+        ed.commit()
+    }
+
+    fun saveGroupChainState(context: Context, groupId: String, epoch: Int, senderTagHex: String, state: ByteArray) {
+        val cleanId = groupId.trim().uppercase()
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putString("grp_chain_${cleanId}_${epoch}_$senderTagHex", Base64.encodeToString(state, Base64.NO_WRAP))
+            .commit()
+    }
+
+    fun loadGroupChainState(context: Context, groupId: String, epoch: Int, senderTagHex: String): ByteArray? {
+        val cleanId = groupId.trim().uppercase()
+        val b64 = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString("grp_chain_${cleanId}_${epoch}_$senderTagHex", null) ?: return null
+        return runCatching { Base64.decode(b64, Base64.NO_WRAP) }.getOrNull()
     }
 
     fun removeGroup(context: Context, groupId: String): Map<String, String> {

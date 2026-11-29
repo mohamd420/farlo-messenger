@@ -30,6 +30,22 @@ object SafetyNumberHelper {
     }
 
     fun compute(context: Context, myId: String, peerId: String): SafetyNumberInfo {
+        val cleanPeer = peerId.trim().uppercase()
+        if (cleanPeer.startsWith("GRP-")) {
+            val gKey = HardwareKeystore.getGroupKey(context, cleanPeer)
+            val epoch = HardwareKeystore.getGroupEpoch(context, cleanPeer)
+            val md = MessageDigest.getInstance("SHA-256")
+            md.update("farlo-v5-group-safety|$cleanPeer|$epoch|".toByteArray(Charsets.UTF_8))
+            if (gKey != null) md.update(gKey)
+            var digest = md.digest()
+            repeat(50) { digest = MessageDigest.getInstance("SHA-256").digest(digest) }
+            val big = BigInteger(1, digest).toString().padStart(30, '0').take(30)
+            return SafetyNumberInfo(
+                formattedDigits = big.chunked(5).joinToString("  "),
+                hasPeerPublicKey = gKey != null,
+                isVerified = isPeerVerified(context, cleanPeer)
+            )
+        }
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val myPubB64 = prefs.getString("static_pub_b64", null)
         val myEdB64 = prefs.getString("static_ed_pub_b64", null)
