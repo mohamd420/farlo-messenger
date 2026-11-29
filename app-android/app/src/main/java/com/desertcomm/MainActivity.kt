@@ -2317,13 +2317,13 @@ fun ChatApp(
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 IconButton(
                                     onClick = {
-                                        disappearSeconds = when (disappearSeconds) { 0 -> 30; 30 -> 300; else -> 0 }
+                                        disappearSeconds = when (disappearSeconds) { 0 -> 30; 30 -> 300; 300 -> 3600; 3600 -> 86400; else -> 0 }
                                         showAttachMenu = false
                                     },
                                     modifier = Modifier.size(50.dp).clip(CircleShape).background(if (disappearSeconds > 0) Color(0xFFEA580C) else Color(0xFF475569))
                                 ) { Text("⏱", style = MaterialTheme.typography.titleLarge) }
                                 Spacer(Modifier.height(4.dp))
-                                Text(if (disappearSeconds == 0) SadaStrings.current().disappear else "${disappearSeconds}s", style = MaterialTheme.typography.labelSmall)
+                                Text(when (disappearSeconds) { 0 -> SadaStrings.current().disappear; 30 -> SadaStrings.tr("30ث", "30s"); 300 -> SadaStrings.tr("5د", "5m"); 3600 -> SadaStrings.tr("1س", "1h"); else -> SadaStrings.tr("24س", "24h") }, style = MaterialTheme.typography.labelSmall)
                             }
                         }
                         TextButton(
@@ -2379,8 +2379,11 @@ fun ChatApp(
                         }
                         if (disappearSeconds > 0) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text(SadaStrings.tr("⏱ وضع الاختفاء الذاتي مفعّل (${if (disappearSeconds == 30) "30 ثانية" else "5 دقائق"})", "⏱ Disappearing messages (${if (disappearSeconds == 30) "30s" else "5m"})"), style = MaterialTheme.typography.labelSmall, color = Color(0xFFF59E0B))
-                                TextButton(onClick = { disappearSeconds = 0 }, contentPadding = PaddingValues(0.dp), modifier = Modifier.height(24.dp)) { Text(SadaStrings.tr("إيقاف", "Off")) }
+                                Text(SadaStrings.tr("⏱ وضع الاختفاء الذاتي (${when (disappearSeconds) { 30 -> "30 ثانية"; 300 -> "5 دقائق"; 3600 -> "ساعة"; else -> "24 ساعة" }})", "⏱ Disappearing (${when (disappearSeconds) { 30 -> "30s"; 300 -> "5m"; 3600 -> "1h"; else -> "24h" }})"), style = MaterialTheme.typography.labelSmall, color = Color(0xFFF59E0B))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    TextButton(onClick = { disappearSeconds = when (disappearSeconds) { 30 -> 300; 300 -> 3600; 3600 -> 86400; else -> 30 } }, contentPadding = PaddingValues(0.dp), modifier = Modifier.height(24.dp)) { Text(SadaStrings.tr("تغيير المدة", "Change")) }
+                                    TextButton(onClick = { disappearSeconds = 0 }, contentPadding = PaddingValues(0.dp), modifier = Modifier.height(24.dp)) { Text(SadaStrings.tr("إيقاف", "Off")) }
+                                }
                             }
                         }
                     }

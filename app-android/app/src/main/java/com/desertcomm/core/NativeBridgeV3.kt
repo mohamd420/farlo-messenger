@@ -63,6 +63,8 @@ object NativeBridgeV3 {
     external fun pqHasSession(peerId: String): Boolean
     external fun grpRatchetEncrypt(groupId: String, senderId: String, rootKey: ByteArray, epoch: Int, stateBytes: ByteArray?, plaintext: ByteArray): ByteArray?
     external fun grpRatchetDecrypt(groupId: String, rootKey: ByteArray, epoch: Int, stateBytes: ByteArray?, packet: ByteArray): ByteArray?
+    external fun grpPeekSenderTag(groupId: String, hdrKey: ByteArray, packet: ByteArray): ByteArray?
+    external fun grpInitSenderState(epoch: Int): ByteArray?
 
     fun safeGenerateElligatorKeypair(): Result<Triple<ByteArray, ByteArray, ByteArray>> = runCatching {
         val arr = generateElligatorKeypair() ?: error("Elligator2 keygen returned null")

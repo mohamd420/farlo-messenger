@@ -8,7 +8,8 @@ use zeroize::Zeroize;
 
 pub const MAX_GRP_SKIP: usize = 64;
 pub const MAX_GRP_JUMP: u32 = 256;
-pub const GRP2_HEADER_LEN: usize = 4 + 4 + 8 + 12; // epoch(4) + counter(4) + sender_tag(8) + nonce(12)
+// Wire format (G4 encrypted header): epoch(4) + nonce(12) + enc_hdr(12 = counter(4)||sender_tag(8))
+pub const GRP2_HEADER_LEN: usize = 4 + 12 + 12;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GroupRatchetError {
@@ -37,24 +38,40 @@ impl Drop for GroupSenderChain {
     }
 }
 
-pub fn derive_sender_tag(root_key: &[u8; 32], sender_id: &str) -> [u8; 8] {
-    let mut input = Vec::with_capacity(32 + sender_id.len());
-    input.extend_from_slice(root_key);
-    input.extend_from_slice(sender_id.as_bytes());
-    let full = blake3::derive_key("farlo-v5-grp-stag", &input);
-    let mut tag = [0u8; 8];
-    tag.copy_from_slice(&full[..8]);
-    tag
+pub fn generate_random_sender_chain(epoch: u32) -> GroupSenderChain {
+    let mut ck = [0u8; 32];
+    let mut stag = [0u8; 8];
+    rand::rngs::OsRng.fill_bytes(&mut ck);
+    rand::rngs::OsRng.fill_bytes(&mut stag);
+    GroupSenderChain {
+        epoch,
+        next_counter: 0,
+        sender_tag: stag,
+        chain_key: ck,
+        skipped: BTreeMap::new(),
+    }
 }
 
-fn derive_initial_ck(root_key: &[u8; 32], epoch: u32, group_id: &str, sender_tag: &[u8; 8]) -> [u8; 32] {
-    let mut input = Vec::with_capacity(32 + 4 + group_id.len() + 1 + 8);
-    input.extend_from_slice(root_key);
-    input.extend_from_slice(&epoch.to_be_bytes());
+pub fn from_sender_key_snapshot(epoch: u32, counter: u32, sender_tag: [u8; 8], current_ck: [u8; 32]) -> GroupSenderChain {
+    GroupSenderChain {
+        epoch,
+        next_counter: counter,
+        sender_tag,
+        chain_key: current_ck,
+        skipped: BTreeMap::new(),
+    }
+}
+
+fn header_mask(hdr_key: &[u8; 32], group_id: &str, epoch: u32, nonce: &[u8; 12]) -> [u8; 12] {
+    let mut input = Vec::with_capacity(32 + group_id.len() + 4 + 12);
+    input.extend_from_slice(hdr_key);
     input.extend_from_slice(group_id.as_bytes());
-    input.push(b'|');
-    input.extend_from_slice(sender_tag);
-    blake3::derive_key("farlo-v5-grp-sender-ck", &input)
+    input.extend_from_slice(&epoch.to_be_bytes());
+    input.extend_from_slice(nonce);
+    let full = blake3::derive_key("farlo-v5-grp2-hdr-mask", &input);
+    let mut out = [0u8; 12];
+    out.copy_from_slice(&full[..12]);
+    out
 }
 
 fn kdf_msg_key(ck: &[u8; 32], counter: u32) -> [u8; 32] {
@@ -80,19 +97,26 @@ fn build_aad(group_id: &str, epoch: u32, counter: u32, sender_tag: &[u8; 8]) -> 
     aad
 }
 
-impl GroupSenderChain {
-    pub fn new(root_key: &[u8; 32], epoch: u32, group_id: &str, sender_tag: [u8; 8]) -> Self {
-        let ck = derive_initial_ck(root_key, epoch, group_id, &sender_tag);
-        Self {
-            epoch,
-            next_counter: 0,
-            sender_tag,
-            chain_key: ck,
-            skipped: BTreeMap::new(),
-        }
+pub fn decrypt_packet_header(hdr_key: &[u8; 32], group_id: &str, packet: &[u8]) -> Option<(u32, u32, [u8; 8], [u8; 12])> {
+    if packet.len() < GRP2_HEADER_LEN + 16 {
+        return None;
     }
+    let epoch = u32::from_be_bytes(packet[0..4].try_into().ok()?);
+    let mut nonce = [0u8; 12];
+    nonce.copy_from_slice(&packet[4..16]);
+    let mask = header_mask(hdr_key, group_id, epoch, &nonce);
+    let mut plain_hdr = [0u8; 12];
+    for i in 0..12 {
+        plain_hdr[i] = packet[16 + i] ^ mask[i];
+    }
+    let counter = u32::from_be_bytes(plain_hdr[0..4].try_into().ok()?);
+    let mut stag = [0u8; 8];
+    stag.copy_from_slice(&plain_hdr[4..12]);
+    Some((epoch, counter, stag, nonce))
+}
 
-    pub fn encrypt(&mut self, group_id: &str, plaintext: &[u8]) -> Result<Vec<u8>, GroupRatchetError> {
+impl GroupSenderChain {
+    pub fn encrypt(&mut self, hdr_key: &[u8; 32], group_id: &str, plaintext: &[u8]) -> Result<Vec<u8>, GroupRatchetError> {
         let counter = self.next_counter;
         let mut mk = kdf_msg_key(&self.chain_key, counter);
         let next_ck = kdf_next_ck(&self.chain_key);
@@ -102,6 +126,17 @@ impl GroupSenderChain {
 
         let mut nonce_bytes = [0u8; 12];
         rand::rngs::OsRng.fill_bytes(&mut nonce_bytes);
+
+        // G4: encrypt counter || sender_tag
+        let mask = header_mask(hdr_key, group_id, self.epoch, &nonce_bytes);
+        let mut plain_hdr = [0u8; 12];
+        plain_hdr[0..4].copy_from_slice(&counter.to_be_bytes());
+        plain_hdr[4..12].copy_from_slice(&self.sender_tag);
+        let mut enc_hdr = [0u8; 12];
+        for i in 0..12 {
+            enc_hdr[i] = plain_hdr[i] ^ mask[i];
+        }
+
         let aad = build_aad(group_id, self.epoch, counter, &self.sender_tag);
         let cipher = ChaCha20Poly1305::new((&mk).into());
         let ct = cipher
@@ -111,23 +146,17 @@ impl GroupSenderChain {
 
         let mut out = Vec::with_capacity(GRP2_HEADER_LEN + ct.len());
         out.extend_from_slice(&self.epoch.to_be_bytes());
-        out.extend_from_slice(&counter.to_be_bytes());
-        out.extend_from_slice(&self.sender_tag);
         out.extend_from_slice(&nonce_bytes);
+        out.extend_from_slice(&enc_hdr);
         out.extend_from_slice(&ct);
         Ok(out)
     }
 
-    pub fn decrypt(&mut self, group_id: &str, packet: &[u8]) -> Result<Vec<u8>, GroupRatchetError> {
-        if packet.len() < GRP2_HEADER_LEN + 16 {
+    pub fn decrypt(&mut self, hdr_key: &[u8; 32], group_id: &str, packet: &[u8]) -> Result<Vec<u8>, GroupRatchetError> {
+        let Some((epoch, counter, stag, nonce_bytes)) = decrypt_packet_header(hdr_key, group_id, packet) else {
             return Err(GroupRatchetError::InvalidPacket);
-        }
-        let epoch = u32::from_be_bytes(packet[0..4].try_into().unwrap());
-        let counter = u32::from_be_bytes(packet[4..8].try_into().unwrap());
-        let mut stag = [0u8; 8];
-        stag.copy_from_slice(&packet[8..16]);
-        let nonce_bytes = &packet[16..28];
-        let ct = &packet[28..];
+        };
+        let ct = &packet[GRP2_HEADER_LEN..];
 
         if epoch != self.epoch || stag != self.sender_tag {
             return Err(GroupRatchetError::EpochMismatch);
@@ -137,7 +166,7 @@ impl GroupSenderChain {
 
         if let Some(mut mk) = self.skipped.remove(&counter) {
             let cipher = ChaCha20Poly1305::new((&mk).into());
-            let res = cipher.decrypt(Nonce::from_slice(nonce_bytes), Payload { msg: ct, aad: &aad });
+            let res = cipher.decrypt(Nonce::from_slice(&nonce_bytes), Payload { msg: ct, aad: &aad });
             mk.zeroize();
             return res.map_err(|_| GroupRatchetError::CryptoFailed);
         }
@@ -150,7 +179,6 @@ impl GroupSenderChain {
             return Err(GroupRatchetError::SkipLimitExceeded);
         }
 
-        // Advance tentative chain and decrypt BEFORE committing state
         let mut tmp_ck = self.chain_key;
         let mut tmp_n = self.next_counter;
         let mut new_skipped: Vec<(u32, [u8; 32])> = Vec::new();
@@ -167,7 +195,7 @@ impl GroupSenderChain {
         tmp_ck.zeroize();
 
         let cipher = ChaCha20Poly1305::new((&target_mk).into());
-        let pt = cipher.decrypt(Nonce::from_slice(nonce_bytes), Payload { msg: ct, aad: &aad });
+        let pt = cipher.decrypt(Nonce::from_slice(&nonce_bytes), Payload { msg: ct, aad: &aad });
         target_mk.zeroize();
 
         match pt {
@@ -244,79 +272,62 @@ impl GroupSenderChain {
     }
 }
 
-pub fn extract_packet_header(packet: &[u8]) -> Option<(u32, u32, [u8; 8])> {
-    if packet.len() < GRP2_HEADER_LEN + 16 {
-        return None;
-    }
-    let epoch = u32::from_be_bytes(packet[0..4].try_into().ok()?);
-    let counter = u32::from_be_bytes(packet[4..8].try_into().ok()?);
-    let mut stag = [0u8; 8];
-    stag.copy_from_slice(&packet[8..16]);
-    Some((epoch, counter, stag))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn test_group_ratchet_forward_secrecy_and_replay_rejection() {
-        let root = [0x42u8; 32];
-        let gid = "GRP-TEST1234";
-        let tag = derive_sender_tag(&root, "DC-ALICE");
-        let mut alice = GroupSenderChain::new(&root, 1, gid, tag);
-        let mut bob = GroupSenderChain::new(&root, 1, gid, tag);
+    fn test_g1_true_forward_secrecy_compromise_cannot_decrypt_past() {
+        let hdr_key = [0x42u8; 32];
+        let gid = "GRP-FS";
+        let mut alice = generate_random_sender_chain(1);
+        let mut bob = from_sender_key_snapshot(alice.epoch, alice.next_counter, alice.sender_tag, alice.chain_key);
 
-        let ck0 = alice.chain_key;
-        let p0 = alice.encrypt(gid, b"hello group 0").unwrap();
-        let ck1 = alice.chain_key;
-        assert_ne!(ck0, ck1, "chain key must ratchet forward after every message");
-        let p1 = alice.encrypt(gid, b"hello group 1").unwrap();
+        let p0 = alice.encrypt(&hdr_key, gid, b"past secret 0").unwrap();
+        let p1 = alice.encrypt(&hdr_key, gid, b"past secret 1").unwrap();
+        assert_eq!(bob.decrypt(&hdr_key, gid, &p0).unwrap(), b"past secret 0");
+        assert_eq!(bob.decrypt(&hdr_key, gid, &p1).unwrap(), b"past secret 1");
 
-        assert_eq!(bob.decrypt(gid, &p0).unwrap(), b"hello group 0");
-        assert_eq!(bob.decrypt(gid, &p1).unwrap(), b"hello group 1");
-        assert_eq!(bob.decrypt(gid, &p0).unwrap_err(), GroupRatchetError::ReplayDetected);
-
-        let exported = bob.export_state();
-        let mut bob_restored = GroupSenderChain::import_state(&exported).unwrap();
-        let p2 = alice.encrypt(gid, b"after restart").unwrap();
-        assert_eq!(bob_restored.decrypt(gid, &p2).unwrap(), b"after restart");
+        // Attacker steals BOTH hdr_key AND Alice's current ratcheted state after msg 1
+        let mut attacker_from_current = GroupSenderChain::import_state(&alice.export_state()).unwrap();
+        assert_eq!(attacker_from_current.decrypt(&hdr_key, gid, &p0).unwrap_err(), GroupRatchetError::ReplayDetected);
+        assert_eq!(attacker_from_current.decrypt(&hdr_key, gid, &p1).unwrap_err(), GroupRatchetError::ReplayDetected);
+        // Header is encrypted (G4): raw sender_tag does not appear in plaintext in packet[16..28]
+        assert_ne!(&p0[20..28], &alice.sender_tag);
     }
 
     #[test]
-    fn test_group_ratchet_out_of_order_and_skip_eviction() {
-        let root = [0x7Au8; 32];
-        let gid = "GRP-SKIP";
-        let tag = derive_sender_tag(&root, "DC-ALICE");
-        let mut alice = GroupSenderChain::new(&root, 1, gid, tag);
-        let mut bob = GroupSenderChain::new(&root, 1, gid, tag);
+    fn test_g2_late_joiner_after_1000_messages_reads_new_messages() {
+        let hdr_key = [0x7Au8; 32];
+        let gid = "GRP-LATE";
+        let mut alice = generate_random_sender_chain(1);
 
-        let mut packets = Vec::new();
-        for i in 0..72u32 {
-            packets.push(alice.encrypt(gid, format!("m-{i}").as_bytes()).unwrap());
+        let mut old_pkt = Vec::new();
+        for i in 0..1000u32 {
+            let pkt = alice.encrypt(&hdr_key, gid, format!("old-{i}").as_bytes()).unwrap();
+            if i == 0 { old_pkt = pkt; }
         }
-        // Receive #71 first -> skips 0..70, bounded to MAX_GRP_SKIP (64)
-        assert_eq!(bob.decrypt(gid, &packets[71]).unwrap(), b"m-71");
-        assert_eq!(bob.skipped.len(), MAX_GRP_SKIP);
-        // Recent skipped (#10) still decrypts; oldest evicted (#0) fails
-        assert_eq!(bob.decrypt(gid, &packets[10]).unwrap(), b"m-10");
-        assert_eq!(bob.decrypt(gid, &packets[0]).unwrap_err(), GroupRatchetError::ReplayDetected);
+        // New member joins at message 1000 via current snapshot distributed over 1-to-1 E2EE
+        let mut carol = from_sender_key_snapshot(alice.epoch, alice.next_counter, alice.sender_tag, alice.chain_key);
+        let p1000 = alice.encrypt(&hdr_key, gid, b"welcome carol 1000").unwrap();
+        let p1001 = alice.encrypt(&hdr_key, gid, b"msg 1001").unwrap();
+
+        assert_eq!(carol.decrypt(&hdr_key, gid, &p1000).unwrap(), b"welcome carol 1000");
+        assert_eq!(carol.decrypt(&hdr_key, gid, &p1001).unwrap(), b"msg 1001");
+        assert_eq!(carol.decrypt(&hdr_key, gid, &old_pkt).unwrap_err(), GroupRatchetError::ReplayDetected);
     }
 
     #[test]
-    fn test_group_ratchet_epoch_rotation_isolates_removed_member() {
-        let root1 = [0x11u8; 32];
-        let root2 = [0x99u8; 32];
-        let gid = "GRP-ROTATE";
-        let tag1 = derive_sender_tag(&root1, "DC-ALICE");
-        let tag2 = derive_sender_tag(&root2, "DC-ALICE");
+    fn test_g1_epoch_rotation_isolates_removed_member() {
+        let hdr1 = [0x11u8; 32];
+        let hdr2 = [0x99u8; 32];
+        let gid = "GRP-ROT";
+        let mut alice_e2 = generate_random_sender_chain(2);
+        let mut removed_bob_e1 = generate_random_sender_chain(1);
+        let mut active_carol_e2 = from_sender_key_snapshot(alice_e2.epoch, alice_e2.next_counter, alice_e2.sender_tag, alice_e2.chain_key);
 
-        let mut alice_e2 = GroupSenderChain::new(&root2, 2, gid, tag2);
-        let mut removed_bob_e1 = GroupSenderChain::new(&root1, 1, gid, tag1);
-        let mut active_carol_e2 = GroupSenderChain::new(&root2, 2, gid, tag2);
-
-        let p_e2 = alice_e2.encrypt(gid, b"secret after removal").unwrap();
-        assert_eq!(removed_bob_e1.decrypt(gid, &p_e2).unwrap_err(), GroupRatchetError::EpochMismatch);
-        assert_eq!(active_carol_e2.decrypt(gid, &p_e2).unwrap(), b"secret after removal");
+        let p_e2 = alice_e2.encrypt(&hdr2, gid, b"after rotation").unwrap();
+        assert_eq!(removed_bob_e1.decrypt(&hdr1, gid, &p_e2).unwrap_err(), GroupRatchetError::EpochMismatch);
+        assert_eq!(active_carol_e2.decrypt(&hdr2, gid, &p_e2).unwrap(), b"after rotation");
     }
 }

@@ -341,6 +341,11 @@ object HardwareKeystore {
     }
 
     fun rotateGroupKey(context: Context, groupId: String, newKey32: ByteArray, newEpoch: Int) {
+        val cleanIdCheck = groupId.trim().uppercase()
+        val prevKey = getGroupKey(context, cleanIdCheck)
+        val prevEpoch = getGroupEpoch(context, cleanIdCheck)
+        val sameKeyAndEpoch = prevKey != null && prevKey.contentEquals(newKey32) && prevEpoch == newEpoch.coerceAtLeast(1)
+        if (sameKeyAndEpoch) return
         val cleanId = groupId.trim().uppercase()
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val ed = prefs.edit()

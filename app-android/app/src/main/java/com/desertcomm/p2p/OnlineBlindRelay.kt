@@ -407,6 +407,7 @@ object OnlineBlindRelay {
     }
 
     private fun postRaw(url: String, text: String, retryOn429: Boolean = true, onResult: ((Boolean) -> Unit)? = null) {
+        if (torRequired && torReadyPort <= 0) { onResult?.invoke(false); return } // H3: fail-closed
         val body = text.toByteArray(Charsets.UTF_8).toRequestBody("text/plain; charset=utf-8".toMediaType())
         val req = Request.Builder().url(url).post(body).build()
         client.newCall(req).enqueue(object : Callback {

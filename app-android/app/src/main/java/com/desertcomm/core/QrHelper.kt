@@ -13,6 +13,7 @@ import androidx.core.content.FileProvider
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
+import com.google.zxing.EncodeHintType
 import com.google.zxing.MultiFormatReader
 import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.common.GlobalHistogramBinarizer
@@ -23,7 +24,7 @@ import java.io.FileOutputStream
 
 object QrHelper {
     fun generateQrBitmap(content: String, sizePx: Int = 600): Bitmap? = runCatching {
-        BarcodeEncoder().encodeBitmap(content, BarcodeFormat.QR_CODE, sizePx, sizePx)
+        BarcodeEncoder().encodeBitmap(content, BarcodeFormat.QR_CODE, sizePx, sizePx, mapOf(EncodeHintType.CHARACTER_SET to "UTF-8"))
     }.getOrNull()
 
     fun generateShareableQrCard(idText: String, content: String): Bitmap? = runCatching {

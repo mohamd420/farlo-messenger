@@ -243,7 +243,7 @@ object BleManager {
                     }
                     val payload = ByteArray(len)
                     input.readFully(payload)
-                    if (!isHandshakeCompleted && payload.size == 128) {
+                    if (!isHandshakeCompleted && payload.size == 160) {
                         onHandshakeReceived?.invoke(payload)
                     } else {
                         onDataReceived?.invoke(payload)
