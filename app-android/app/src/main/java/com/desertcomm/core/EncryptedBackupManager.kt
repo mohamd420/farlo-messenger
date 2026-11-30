@@ -31,6 +31,7 @@ object EncryptedBackupManager {
         val strMap = JSONObject()
         val setMap = JSONObject()
         val boolMap = JSONObject()
+        val intMap = JSONObject()
         val skipKeys = setOf("wrapped_dtn_key", "wrapped_dtn_iv", "wrapped_static_priv", "wrapped_static_iv", "wrapped_static_pub", "static_pub_b64", "static_ed_pub_b64")
 
         prefs.all.forEach { (k, v) ->
@@ -48,6 +49,7 @@ object EncryptedBackupManager {
                     }
                 }
                 is Boolean -> boolMap.put(k, v)
+                is Int -> if (k.startsWith("grp_epoch_")) intMap.put(k, v)
                 is Set<*> -> {
                     val arr = JSONArray()
                     v.forEach { item -> if (item is String) arr.put(item) }
@@ -58,6 +60,10 @@ object EncryptedBackupManager {
         bundle.put("strings", strMap)
         bundle.put("sets", setMap)
         bundle.put("booleans", boolMap)
+        bundle.put("ints", intMap)
+        val rosterMap = JSONObject()
+        GroupAdminManager.exportAllRostersJson(context).forEach { (gid, rj) -> rosterMap.put(gid, rj) }
+        bundle.put("grp_rosters", rosterMap)
 
         val history = HardwareKeystore.loadEncryptedHistory(context)
         if (history != null) {
@@ -146,6 +152,25 @@ object EncryptedBackupManager {
         bundle.optJSONObject("booleans")?.let { obj ->
             obj.keys().forEach { k ->
                 if (allowedBooleans.contains(k)) { editor.putBoolean(k, obj.getBoolean(k)); restoredItems++ }
+            }
+        }
+        bundle.optJSONObject("ints")?.let { obj ->
+            obj.keys().forEach { k ->
+                if (k.startsWith("grp_epoch_GRP-")) {
+                    val ep = obj.optInt(k, 1).coerceAtLeast(1)
+                    editor.putInt(k, ep); restoredItems++
+                }
+            }
+        }
+        bundle.optJSONObject("grp_rosters")?.let { obj ->
+            obj.keys().forEach { gid ->
+                val rj = obj.optString(gid, "")
+                if (gid.startsWith("GRP-") && rj.length in 10..65536) {
+                    val roster = GroupAdminManager.fromJson(rj)
+                    if (roster != null && roster.groupId.equals(gid, ignoreCase = true) && GroupAdminManager.verifyRoster(context, roster)) {
+                        if (GroupAdminManager.saveRoster(context, roster)) restoredItems++
+                    }
+                }
             }
         }
         bundle.optJSONObject("sets")?.let { obj ->

@@ -5,6 +5,7 @@ import android.util.Base64
 import com.desertcomm.security.HardwareKeystore
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.MessageDigest
 
 data class GroupMemberInfo(
     val id: String,
@@ -18,23 +19,32 @@ data class SignedGroupRoster(
     val epoch: Int,
     val adminId: String,
     val members: List<GroupMemberInfo>,
-    val adminSigB64: String
+    val adminSigB64: String,
+    val keyHashB64: String = ""
 )
 
 object GroupAdminManager {
     private const val PREFS = "farlo_grp_rosters_v51"
+
+    fun sha256B64(data: ByteArray): String =
+        Base64.encodeToString(MessageDigest.getInstance("SHA-256").digest(data), Base64.NO_WRAP)
 
     fun canonicalRosterPayload(
         groupId: String,
         name: String,
         epoch: Int,
         adminId: String,
-        members: List<GroupMemberInfo>
+        members: List<GroupMemberInfo>,
+        keyHashB64: String = ""
     ): String {
         val sorted = members.sortedBy { it.id.uppercase() }
         val memStr = sorted.joinToString(",") { "${it.id.uppercase()}:${it.xPubB64}:${it.edPubB64}" }
         val nameB64 = Base64.encodeToString(name.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
-        return "GRP-ROSTER-V51|${groupId.uppercase()}|$epoch|${adminId.uppercase()}|$nameB64|$memStr"
+        return if (keyHashB64.isNotEmpty()) {
+            "GRP-ROSTER-V52|${groupId.uppercase()}|$epoch|${adminId.uppercase()}|$nameB64|$keyHashB64|$memStr"
+        } else {
+            "GRP-ROSTER-V51|${groupId.uppercase()}|$epoch|${adminId.uppercase()}|$nameB64|$memStr"
+        }
     }
 
     fun createSignedRoster(
@@ -43,9 +53,10 @@ object GroupAdminManager {
         name: String,
         epoch: Int,
         adminId: String,
-        members: List<GroupMemberInfo>
+        members: List<GroupMemberInfo>,
+        keyHashB64: String = ""
     ): SignedGroupRoster? {
-        val canon = canonicalRosterPayload(groupId, name, epoch, adminId, members)
+        val canon = canonicalRosterPayload(groupId, name, epoch, adminId, members, keyHashB64)
         val sig = NativeBridgeV3.signSenderPayload(adminPriv, canon.toByteArray(Charsets.UTF_8)) ?: return null
         return SignedGroupRoster(
             groupId = groupId.uppercase(),
@@ -53,16 +64,22 @@ object GroupAdminManager {
             epoch = epoch.coerceAtLeast(1),
             adminId = adminId.uppercase(),
             members = members.distinctBy { it.id.uppercase() }.sortedBy { it.id.uppercase() },
-            adminSigB64 = Base64.encodeToString(sig, Base64.NO_WRAP)
+            adminSigB64 = Base64.encodeToString(sig, Base64.NO_WRAP),
+            keyHashB64 = keyHashB64
         )
     }
 
-    fun verifyRoster(context: Context, roster: SignedGroupRoster, expectedAdminId: String? = null): Boolean {
+    fun verifyRoster(
+        context: Context,
+        roster: SignedGroupRoster,
+        expectedAdminId: String? = null,
+        expectedKeyHashB64: String? = null
+    ): Boolean {
         if (!roster.groupId.startsWith("GRP-") || roster.epoch < 1 || roster.members.isEmpty()) return false
         if (expectedAdminId != null && !roster.adminId.equals(expectedAdminId, ignoreCase = true)) return false
+        if (expectedKeyHashB64 != null && roster.keyHashB64.isNotEmpty() && roster.keyHashB64 != expectedKeyHashB64) return false
         val adminEntry = roster.members.firstOrNull { it.id.equals(roster.adminId, ignoreCase = true) } ?: return false
 
-        // Verify every member's 128-bit ID matches BLAKE3(edPub || xPub)
         for (m in roster.members) {
             val xBytes = runCatching { Base64.decode(m.xPubB64, Base64.NO_WRAP) }.getOrNull() ?: return false
             val edBytes = runCatching { Base64.decode(m.edPubB64, Base64.NO_WRAP) }.getOrNull() ?: return false
@@ -71,17 +88,15 @@ object GroupAdminManager {
             if (!derived.equals(m.id, ignoreCase = true)) return false
         }
 
-        // Verify Admin's Ed25519 signature over canonical roster payload
         val sigBlock = runCatching { Base64.decode(roster.adminSigB64, Base64.NO_WRAP) }.getOrNull() ?: return false
         if (sigBlock.size != 96) return false
         val sigEdPub = sigBlock.copyOfRange(0, 32)
         val adminEdPub = runCatching { Base64.decode(adminEntry.edPubB64, Base64.NO_WRAP) }.getOrNull() ?: return false
         if (!sigEdPub.contentEquals(adminEdPub)) return false
 
-        val canon = canonicalRosterPayload(roster.groupId, roster.name, roster.epoch, roster.adminId, roster.members)
+        val canon = canonicalRosterPayload(roster.groupId, roster.name, roster.epoch, roster.adminId, roster.members, roster.keyHashB64)
         if (!NativeBridgeV3.verifySenderPayload(sigBlock, canon.toByteArray(Charsets.UTF_8))) return false
 
-        // Pin verified member keys safely (R6: allows non-contacts in the same group to verify & message each other)
         for (m in roster.members) {
             val xBytes = Base64.decode(m.xPubB64, Base64.NO_WRAP)
             val edBytes = Base64.decode(m.edPubB64, Base64.NO_WRAP)
@@ -97,6 +112,7 @@ object GroupAdminManager {
         root.put("ep", roster.epoch)
         root.put("admin", roster.adminId)
         root.put("sig", roster.adminSigB64)
+        if (roster.keyHashB64.isNotEmpty()) root.put("kh", roster.keyHashB64)
         val arr = JSONArray()
         roster.members.forEach { m ->
             val o = JSONObject()
@@ -123,7 +139,8 @@ object GroupAdminManager {
             epoch = root.getInt("ep"),
             adminId = root.getString("admin").uppercase(),
             members = list,
-            adminSigB64 = root.getString("sig")
+            adminSigB64 = root.getString("sig"),
+            keyHashB64 = root.optString("kh", "")
         )
     }.getOrNull()
 
@@ -138,6 +155,16 @@ object GroupAdminManager {
         val stored = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("roster_$gid", null) ?: return null
         val bytes = HardwareKeystore.decryptKeystoreAad(stored, "grp_roster|$gid") ?: return null
         return fromJson(String(bytes, Charsets.UTF_8))
+    }
+
+    fun exportAllRostersJson(context: Context): Map<String, String> {
+        val out = linkedMapOf<String, String>()
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        prefs.all.keys.filter { it.startsWith("roster_GRP-") }.forEach { k ->
+            val gid = k.removePrefix("roster_")
+            loadRoster(context, gid)?.let { r -> out[gid] = toJson(r) }
+        }
+        return out
     }
 
     fun removeRoster(context: Context, groupId: String) {
@@ -158,7 +185,6 @@ object GroupAdminManager {
         return r.adminId.equals(myId, ignoreCase = true)
     }
 
-    // R7: Bind each sender_tag strictly to the authenticated memberId who owns it
     fun bindSenderTagOwner(context: Context, groupId: String, epoch: Int, stagHex: String, ownerId: String): Boolean {
         val gid = groupId.trim().uppercase()
         val owner = ownerId.trim().uppercase()

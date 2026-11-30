@@ -85,6 +85,7 @@ object OnlineBlindRelay {
     private val relayBackoffSec = ConcurrentHashMap<String, Long>()
     private val relayFirstOpenDone = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
     @Volatile private var lastConnectedCbMs: Long = 0L
+    @Volatile private var lastEventSeenSec: Long = 0L
 
     private var ntfyWs: WebSocket? = null
     @Volatile private var ntfyConnected: Boolean = false
@@ -238,8 +239,14 @@ object OnlineBlindRelay {
                     }
                     nostrConnected.add(relayUrl)
                     updateConnectionState()
-                    val lookbackSec = if (relayFirstOpenDone.add(relayUrl)) 43200L else 300L
-                    val since = (System.currentTimeMillis() / 1000L) - lookbackSec
+                    val nowSec = System.currentTimeMillis() / 1000L
+                    val since = if (relayFirstOpenDone.add(relayUrl)) {
+                        nowSec - 43200L
+                    } else if (lastEventSeenSec > 0L) {
+                        (lastEventSeenSec - 120L).coerceAtLeast(nowSec - 43200L)
+                    } else {
+                        nowSec - 3600L
+                    }
                     val tagsJson = JSONArray(subscribedTopics.map { NostrCrypto.sha256Hex(it) })
                     val filter = JSONObject().apply {
                         put("kinds", JSONArray(listOf(NOSTR_KIND)))
@@ -271,7 +278,7 @@ object OnlineBlindRelay {
                             if (ev.optString("id").length != 64 || ev.optString("pubkey").length != 64 || ev.optString("sig").length != 128) return
                             val content = ev.optString("content", "")
                             if (content.isEmpty() || content.length > 200_000) return
-                            deliverPayload(content)
+                            lastEventSeenSec = System.currentTimeMillis() / 1000L; deliverPayload(content)
                         } else if (arr.length() >= 3 && kindTag == "OK") {
                             val evId = arr.optString(1)
                             val accepted = arr.optBoolean(2, false)
