@@ -36,7 +36,17 @@ object EncryptedBackupManager {
         prefs.all.forEach { (k, v) ->
             if (k in skipKeys) return@forEach
             when (v) {
-                is String -> strMap.put(k, v)
+                is String -> {
+                    if (k.startsWith("grp_chain_")) return@forEach
+                    if (k.startsWith("grp_key_")) {
+                        val gid = k.removePrefix("grp_key_")
+                        HardwareKeystore.getGroupKey(context, gid)?.let { rawGk ->
+                            strMap.put(k, Base64.encodeToString(rawGk, Base64.NO_WRAP))
+                        }
+                    } else {
+                        strMap.put(k, v)
+                    }
+                }
                 is Boolean -> boolMap.put(k, v)
                 is Set<*> -> {
                     val arr = JSONArray()
@@ -104,14 +114,33 @@ object EncryptedBackupManager {
         var restoredItems = 0
 
         val allowedStrings = setOf("my_display_name", "app_lang_override", "network_e2ee_passphrase")
-        val allowedBooleans = setOf("dark_mode", "notifications_muted", "online_relay_enabled", "tor_proxy_enabled", "screen_security_enabled")
-        val allowedSets = setOf("saved_peers", "saved_groups", "peer_nicknames", "blocked_peers", "verified_peers_v1", "hidden_chats_v1")
+        val allowedBooleans = setOf("ui_dark_mode", "notif_muted", "online_relay_enabled", "tor_proxy_enabled", "screen_security_enabled")
+        val allowedSets = setOf("saved_peer_ids", "saved_groups", "peer_nicknames", "blocked_peers", "verified_peers_v1", "hidden_chats_v1")
         fun isAllowedStrKey(k: String): Boolean = allowedStrings.contains(k) || k.startsWith("pub_DC-") || k.startsWith("grp_key_GRP-")
 
         bundle.optJSONObject("strings")?.let { obj ->
             obj.keys().forEach { k ->
                 val v = obj.optString(k, "")
-                if (isAllowedStrKey(k) && v.length <= 16384) { editor.putString(k, v); restoredItems++ }
+                if (!isAllowedStrKey(k) || v.length > 16384) return@forEach
+                val prefsNow = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                when {
+                    k.startsWith("pub_DC-") -> {
+                        val idPart = k.removePrefix("pub_")
+                        val pkBytes = runCatching { Base64.decode(v, Base64.NO_WRAP) }.getOrNull()
+                        if (Regex("^DC-[0-9A-F]{32}$").matches(idPart) && pkBytes != null && pkBytes.size == 32 && prefsNow.getString(k, null) == null) {
+                            editor.putString(k, v); restoredItems++
+                        }
+                    }
+                    k.startsWith("grp_key_GRP-") -> {
+                        val gid = k.removePrefix("grp_key_")
+                        val gkBytes = runCatching { Base64.decode(v, Base64.NO_WRAP) }.getOrNull()
+                        if (gkBytes != null && gkBytes.size == 32) {
+                            HardwareKeystore.saveGroup(context, gid, gid, gkBytes)
+                            restoredItems++
+                        }
+                    }
+                    else -> { editor.putString(k, v); restoredItems++ }
+                }
             }
         }
         bundle.optJSONObject("booleans")?.let { obj ->
@@ -131,7 +160,7 @@ object EncryptedBackupManager {
                 }
             }
         }
-        editor.commit()
+        if (!editor.commit()) error("فشل حفظ إعدادات النسخة الاحتياطية")
 
         val hist = bundle.optString("chat_history_json", "")
         if (hist.isNotEmpty()) {

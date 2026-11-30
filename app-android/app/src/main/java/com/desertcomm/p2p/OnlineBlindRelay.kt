@@ -211,11 +211,12 @@ object OnlineBlindRelay {
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
+                if (text.length > 262_144) return
                 runCatching {
                     val arr = JSONArray(text)
                     val kindTag = arr.optString(0)
                     if (arr.length() >= 3 && kindTag == "EVENT") {
-                        if (text.length > 262_144) return // F-05: cap inbound frame size
+                        
                         val ev = arr.optJSONObject(2) ?: return
                         if (ev.optInt("kind", -1) != 1059) return
                         if (ev.optString("id").length != 64 || ev.optString("pubkey").length != 64 || ev.optString("sig").length != 128) return
@@ -272,6 +273,7 @@ object OnlineBlindRelay {
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
+                if (text.length > 262_144) return
                 runCatching {
                     val obj = JSONObject(text)
                     if (obj.optString("event") == "message") {

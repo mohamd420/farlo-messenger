@@ -1,6 +1,6 @@
-# Farlo Messenger — Protocol Specification (v5.0.0)
+# Farlo Messenger — Protocol Specification (v5.1.0)
 
-This document specifies the cryptographic and transport protocol implemented in **Farlo v5.0.0** (`desertcomm-v3` Rust core + `app-android` Kotlin client). It describes only mechanisms that are actively compiled, wired, and verified in this repository, and explicitly notes current scope limits.
+This document specifies the cryptographic and transport protocol implemented in **Farlo v5.1.0** (`desertcomm-v3` Rust core + `app-android` Kotlin client). It describes only mechanisms that are actively compiled, wired, and verified in this repository, and explicitly notes current scope limits.
 
 ## 1. Identity & Key Binding
 - **Static Keys**: Persistent `X25519` static keypair + domain-separated `Ed25519` signing keypair (`farlo-v48-ed25519-sender-auth`).
@@ -18,7 +18,11 @@ This document specifies the cryptographic and transport protocol implemented in 
 - 36-byte ratchet header encrypted via `BLAKE3` XOF (`hdr_key || nonce[12]`) and bound as `ChaCha20-Poly1305` `AAD`; zero cleartext sender tags on the wire (`pqRatchetDecryptAny`).
 - Bounded skip cache (`MAX_SKIP = 64`, `MAX_JUMP = 512`), synchronous persistence before send, and no automatic broadcast `PQ_OFFER` on undecryptable packets.
 
-## 4. Group E2EE Sender-Key Ratchet (`GRP2:`)
+## 4. Group E2EE (Paused in v5.1.0 pending Admin-signed OpenMLS in v5.1)
+- Every group has an immutable dminId who signs canonical GRP-ROSTER-V51 membership lists carrying verified (memberId, X25519, Ed25519) tuples. GRP_SK| distribution and GRP_SK_REQ| replies are strictly gated to verified roster members over PQR2:, each sender_tag is bound to its authenticated owner (stag -> senderId), and Admin Add/Kick rotates to epoch + 1 isolating removed members.
+- Local encrypted chat history uses structured JSON_V5| format and strict UUID validation on incoming msgUid (R3).
+
+### Legacy Group Ratchet Notes (`GRP2:`)
 - **Per-Sender Random Chain Keys**: Each sender initializes a random 32-byte `chain_key` and random 8-byte `sender_tag` (`OsRng`) per `(groupId, epoch)` — NOT derived from the stored group header key. Each message advances `chain_key` via `BLAKE3` and immediately zeroizes the previous key (Forward Secrecy).
 - **1-to-1 Distribution & Late Joiners**: Current sender-key snapshots `(epoch, counter, sender_tag, current_ck)` are distributed over 1-to-1 E2EE channels (`GRP_SK|` / `GRP_SK_REQ|`), allowing late joiners (even after 1,000+ messages) to decrypt new messages without decrypting past ones.
 - **Encrypted Header & Verify-Before-Commit**: `(counter || sender_tag)` is encrypted using a `BLAKE3` mask keyed by `(groupHdrKey, groupId, epoch, nonce)` and bound as `AAD`. Receiver chain state is committed ONLY AFTER `MSG2|v5` `Ed25519` signature verification passes.

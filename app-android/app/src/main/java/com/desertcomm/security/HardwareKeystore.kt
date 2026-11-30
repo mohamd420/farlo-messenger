@@ -374,7 +374,7 @@ object HardwareKeystore {
         val map = getAllGroups(context).toMutableMap()
         map.remove(cleanId)
         val encoded = map.entries.map { "${it.key}=${it.value}" }.toSet()
-        prefs.edit().putStringSet("saved_groups", encoded).remove("grp_key_$cleanId").apply()
+        prefs.edit().putStringSet("saved_groups", encoded).remove("grp_key_$cleanId").remove("grp_epoch_$cleanId").apply()
         return map
     }
 
@@ -463,7 +463,7 @@ object HardwareKeystore {
     }
 
     @Synchronized
-    private fun encryptKeystoreAad(plain: ByteArray, aad: String): String? = runCatching {
+    internal fun encryptKeystoreAad(plain: ByteArray, aad: String): String? = runCatching {
         val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, getOrCreatePqAesKey())
         cipher.updateAAD(aad.toByteArray(Charsets.UTF_8))
@@ -475,7 +475,7 @@ object HardwareKeystore {
         "enc:" + Base64.encodeToString(blob, Base64.NO_WRAP)
     }.getOrNull()
 
-    private fun decryptKeystoreAad(stored: String, aad: String): ByteArray? = runCatching {
+    internal fun decryptKeystoreAad(stored: String, aad: String): ByteArray? = runCatching {
         if (!stored.startsWith("enc:")) return@runCatching Base64.decode(stored, Base64.NO_WRAP)
         val blob = Base64.decode(stored.removePrefix("enc:"), Base64.NO_WRAP)
         if (blob.size <= 28) return@runCatching null
@@ -485,6 +485,7 @@ object HardwareKeystore {
         cipher.doFinal(blob, 12, blob.size - 12)
     }.getOrNull()
 
+    @Synchronized
     fun savePqSessionState(context: Context, peerTag: String, stateBytes: ByteArray): Boolean {
         return runCatching {
             val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")

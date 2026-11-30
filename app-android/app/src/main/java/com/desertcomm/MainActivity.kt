@@ -449,7 +449,7 @@ fun ChatApp(
         if (rawIn.startsWith("GRP|")) {
             val gid = ChatRepository.joinGroupFromCode(context, rawIn)
             if (gid != null) {
-                activeChatId = gid
+                if (gid.isNotBlank()) { activeChatId = gid } else { android.widget.Toast.makeText(context, SadaStrings.tr("المجموعات معلّقة مؤقتاً في v5.0.1 حتى تفعيل نظام المشرفين + OpenMLS في v5.1", "Groups are temporarily paused in v5.0.1 pending Admin-signed OpenMLS in v5.1"), android.widget.Toast.LENGTH_LONG).show() }
                 BleManager.setStatus("تم الانضمام للمجموعة بنجاح")
             }
             return@hqr
@@ -501,7 +501,7 @@ fun ChatApp(
         if (rawIn.startsWith("GRP|")) {
             val gid = ChatRepository.joinGroupFromCode(context, rawIn)
             if (gid != null) {
-                activeChatId = gid
+                if (gid.isNotBlank()) { activeChatId = gid } else { android.widget.Toast.makeText(context, SadaStrings.tr("المجموعات معلّقة مؤقتاً في v5.0.1 حتى تفعيل نظام المشرفين + OpenMLS في v5.1", "Groups are temporarily paused in v5.0.1 pending Admin-signed OpenMLS in v5.1"), android.widget.Toast.LENGTH_LONG).show() }
                 BleManager.setStatus("تم الانضمام للمجموعة بنجاح")
             }
             return@rememberLauncherForActivityResult
@@ -818,10 +818,79 @@ fun ChatApp(
                         Text(SadaStrings.tr("عرض رقم الأمان", "View Safety Number"))
                     }
                     if (isGrp) {
+                        var rosterRefresh by remember { mutableIntStateOf(0) }
+                        var showAddMemberPicker by remember { mutableStateOf(false) }
+                        val roster = remember(infoChat, rosterRefresh) { com.desertcomm.core.GroupAdminManager.loadRoster(context, infoChat) }
+                        val amAdmin = roster?.adminId?.equals(myId, ignoreCase = true) == true
+                        if (roster != null) {
+                            Text(
+                                SadaStrings.tr("الأعضاء الموثّقون (${roster.members.size})", "Verified Members (${roster.members.size})"),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            roster.members.forEach { m ->
+                                val mName = nicknames[m.id] ?: peerProfileNames[m.id.uppercase()] ?: m.id.take(14)
+                                val isAdm = m.id.equals(roster.adminId, ignoreCase = true)
+                                Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(if (isAdm) "👑 $mName" else "• $mName", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                    if (amAdmin && !isAdm) {
+                                        TextButton(
+                                            onClick = {
+                                                if (ChatRepository.removeMemberFromGroup(context, infoChat, m.id)) {
+                                                    rosterRefresh++
+                                                    android.widget.Toast.makeText(context, SadaStrings.tr("تمت إزالة العضو وتدوير المفتاح", "Member removed & key rotated"), android.widget.Toast.LENGTH_SHORT).show()
+                                                }
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                            modifier = Modifier.height(26.dp)
+                                        ) { Text(SadaStrings.tr("إزالة", "Kick"), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall) }
+                                    }
+                                }
+                            }
+                            if (amAdmin) {
+                                Button(onClick = { showAddMemberPicker = true }, modifier = Modifier.fillMaxWidth()) {
+                                    Text(SadaStrings.tr("➕ إضافة عضو من جهات الاتصال", "➕ Add Member from Contacts"))
+                                }
+                            }
+                        }
+                        if (showAddMemberPicker) {
+                            var shareRecentHistory by remember { mutableStateOf(false) }
+                            val candidates = savedPeers.filter { !it.startsWith("GRP-") && (roster?.members?.none { m -> m.id.equals(it, ignoreCase = true) } == true) }
+                            AlertDialog(
+                                onDismissRequest = { showAddMemberPicker = false },
+                                title = { Text(SadaStrings.tr("إضافة عضو للمجموعة", "Add Group Member")) },
+                                text = {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { shareRecentHistory = !shareRecentHistory }) {
+                                            Checkbox(checked = shareRecentHistory, onCheckedChange = { shareRecentHistory = it })
+                                            Text(SadaStrings.tr("مشاركة سجل المحادثة الأخير (اختياري للمشرف)", "Share recent chat history (optional)"), style = MaterialTheme.typography.bodySmall)
+                                        }
+                                        if (candidates.isEmpty()) {
+                                            Text(SadaStrings.tr("لا توجد جهات اتصال إضافية لإضافتها (أضف صديقاً عبر QR أولاً).", "No additional contacts available (add a friend via QR first)."), style = MaterialTheme.typography.bodySmall)
+                                        } else {
+                                            candidates.forEach { cid ->
+                                                val cname = nicknames[cid] ?: peerProfileNames[cid.uppercase()] ?: cid.take(16)
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        val ok = ChatRepository.addMemberToGroup(context, infoChat, cid, shareHistory = shareRecentHistory)
+                                                        showAddMemberPicker = false
+                                                        rosterRefresh++
+                                                        android.widget.Toast.makeText(context, if (ok) SadaStrings.tr("تمت إضافة $cname وتحديث المفتاح", "Added $cname & rotated key") else SadaStrings.tr("تعذّرت الإضافة", "Failed to add member"), android.widget.Toast.LENGTH_SHORT).show()
+                                                    },
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) { Text(cname) }
+                                            }
+                                        }
+                                    }
+                                },
+                                confirmButton = { TextButton(onClick = { showAddMemberPicker = false }) { Text(SadaStrings.current().close) } }
+                            )
+                        }
                         OutlinedButton(onClick = { showChatInfoDialog = false; showGroupQrForId = infoChat }, modifier = Modifier.fillMaxWidth()) {
                             Text(SadaStrings.tr("دعوة أعضاء (QR / صورة)", "Invite Members (QR / Image)"))
                         }
-                        OutlinedButton(onClick = {
+                        if (amAdmin) OutlinedButton(onClick = {
                             showChatInfoDialog = false
                             val ep = ChatRepository.rotateGroupKey(context, infoChat)
                             BleManager.setStatus(SadaStrings.tr("تم تدوير مفتاح المجموعة إلى الحقبة #$ep", "Group key rotated to Epoch #$ep"))
@@ -1029,8 +1098,8 @@ fun ChatApp(
                     if (createGroupMode) {
                         if (newGroupNameInput.isNotBlank()) {
                             val gid = ChatRepository.createGroup(context, newGroupNameInput)
-                            activeChatId = gid
-                            showGroupQrForId = gid
+                            if (gid.isNotBlank()) { activeChatId = gid } else { android.widget.Toast.makeText(context, SadaStrings.tr("المجموعات معلّقة مؤقتاً في v5.0.1 حتى تفعيل نظام المشرفين + OpenMLS في v5.1", "Groups are temporarily paused in v5.0.1 pending Admin-signed OpenMLS in v5.1"), android.widget.Toast.LENGTH_LONG).show() }
+                            if (gid.isNotBlank()) { showGroupQrForId = gid }
                             showAddChatDialog = false
                             newGroupNameInput = ""
                         }
@@ -1477,7 +1546,7 @@ fun ChatApp(
     val currentChat = activeChatId
     if (currentChat == null) {
         val filteredChats = allChatIds.filter { id ->
-            if (hiddenChats.contains(id.uppercase())) return@filter false
+            if (hiddenChats.contains(id.uppercase())) return@filter false; if (id.startsWith("DC-") && id.length < 35 && !savedPeers.contains(id)) return@filter false
             val q = searchQuery.trim()
             val pName = peerProfileNames[id.uppercase()]
             q.isEmpty() || id.contains(q, ignoreCase = true) || (nicknames[id]?.contains(q, ignoreCase = true) == true) || (pName?.contains(q, ignoreCase = true) == true)
@@ -2367,6 +2436,27 @@ fun ChatApp(
                     }
                 }
             }
+            val isRemovedFromGroup = currentChat.startsWith("GRP-") && !groups.containsKey(currentChat)
+            if (isRemovedFromGroup) {
+                Surface(color = MaterialTheme.colorScheme.errorContainer, tonalElevation = 2.dp) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            SadaStrings.tr("🚫 لم تعد عضواً في هذه المجموعة", "🚫 You are no longer a member of this group"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = {
+                            ChatRepository.deleteChatKeepContact(context, currentChat)
+                            activeChatId = null
+                        }) { Text(SadaStrings.tr("حذف المحادثة", "Delete"), color = MaterialTheme.colorScheme.error) }
+                    }
+                }
+            }
             if (replyingToMsg != null || disappearSeconds > 0) {
                 Surface(color = MaterialTheme.colorScheme.surfaceVariant, tonalElevation = 2.dp) {
                     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -2420,7 +2510,7 @@ fun ChatApp(
                             Icon(Icons.Filled.AttachFile, contentDescription = "مرفقات", tint = if (showAttachMenu) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline)
                         }
                         OutlinedTextField(
-                            value = messageText,
+                            value = messageText, enabled = !(currentChat.startsWith("GRP-") && !groups.containsKey(currentChat)),
                             onValueChange = { messageText = it },
                             placeholder = { Text(SadaStrings.current().messageHint) },
                             shape = RoundedCornerShape(24.dp),

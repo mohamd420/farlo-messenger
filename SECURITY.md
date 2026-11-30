@@ -1,12 +1,12 @@
-# Security Policy — Farlo Messenger (v5.0.0)
+# Security Policy — Farlo Messenger (v5.1.0)
 
 ## Supported Version
 | Version | Status |
 |---|---|
-| `v5.0.0` | Active (Current Release) |
-| `< v5.0.0` | Unsupported (Legacy 32-bit IDs / pre-ratchet) |
+| `v5.1.0` | Active (Current Release) |
+| `< v5.1.0` | Unsupported (Legacy 32-bit IDs / pre-ratchet) |
 
-## Implemented Protections in v5.0.0
+## Implemented Protections in v5.1.0
 - **Open-Source Rust Core (`libdesertcomm_v3.so`)**: Compiled from `desertcomm-v3` (`cargo test -p blind-crypto -p dtn-router`); legacy proprietary binaries removed.
 - **128-Bit Key-Bound Identity & Pinning**: `DC-{32hex}` derived from `BLAKE3(Ed25519 || X25519)` with strict verification on QR scan and every message (`MSG2|v5`).
 - **1-to-1 Hybrid Post-Quantum Double Ratchet (`PQR2:`)**: `ML-KEM-768 + X25519`, encrypted 36-byte headers, zero cleartext sender tags, synchronous Keystore AES-GCM persistence verified before sending.
@@ -19,7 +19,7 @@
 - `SQLCipher` encrypted database storage migration.
 - Independent third-party formal cryptographic audit and reproducible CI builds.
 
-> **Disclosure:** Farlo v5.0.0 has undergone iterative static code reviews and live device testing, but has **not** yet completed a formal independent third-party cryptographic audit. Do not rely on it where physical safety depends on formally audited software.
+> **Disclosure:** Farlo v5.1.0 has undergone iterative static code reviews and live device testing, but has **not** yet completed a formal independent third-party cryptographic audit. Do not rely on it where physical safety depends on formally audited software.
 
 ## Reporting a Vulnerability
 Please report security issues privately via GitHub Security Advisories on `mohamd420/farlo-messenger` before public disclosure.

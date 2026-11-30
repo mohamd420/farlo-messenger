@@ -1,8 +1,8 @@
-# Farlo Messenger (v5.0.0)
+# Farlo Messenger (v5.1.0)
 
 **Farlo** is a 100% open-source (`GPL-3.0`), self-contained Android + Rust end-to-end encrypted messenger designed to work both **globally over Nostr relays (with optional fail-closed Embedded Tor)** and **completely off-grid via Bluetooth LE (L2CAP) + Blind-Hop DTN** — with zero central servers and zero Google Play Services dependencies.
 
-## Key Security & Architecture Highlights (v5.0.0)
+## Key Security & Architecture Highlights (v5.1.0)
 - **100% Open-Source Rust Cryptography (`libdesertcomm_v3.so`)**: Built directly from `desertcomm-v3`; all legacy proprietary binaries have been removed.
 - **128-Bit Key-Bound Identities**: `DC-{32hex}` IDs cryptographically derived from `BLAKE3(Ed25519 || X25519)` with strict key pinning on QR scan/import.
 - **Hybrid Post-Quantum 1-to-1 E2EE (`PQR2:`)**: `ML-KEM-768 + X25519` Double Ratchet with encrypted ratchet headers (`BLAKE3` XOF + `ChaCha20-Poly1305` AAD), zero cleartext sender metadata, synchronous state persistence, and bounded DoS-safe skip cache (`MAX_SKIP = 64`).
