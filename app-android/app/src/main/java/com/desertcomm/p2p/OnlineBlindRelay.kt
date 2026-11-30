@@ -30,15 +30,16 @@ object OnlineBlindRelay {
     private const val NOSTR_KIND = 1059
 
     private val defaultNostrRelays = mutableListOf(
-        "wss://nostr.bitcoiner.social",
+        "wss://nostr.data.haus",
         "wss://relay.primal.net",
-        "wss://nostr.oxtr.dev",
-        "wss://relay.snort.social"
+        "wss://relay.snort.social",
+        "wss://relay.nostr.wirednet.jp",
+        "wss://nostr.bitcoiner.social"
     )
 
     private fun buildClient(useTor: Boolean, port: Int = 9050): OkHttpClient = OkHttpClient.Builder()
         .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
-        .pingInterval(25, TimeUnit.SECONDS)
+        .pingInterval(45, TimeUnit.SECONDS)
         .connectTimeout(if (useTor) 20 else 6, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.SECONDS)
         .apply { if (useTor) proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port))) }
@@ -81,6 +82,9 @@ object OnlineBlindRelay {
     private val nostrSockets = ConcurrentHashMap<String, WebSocket>()
     private val nostrConnected = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
     private val seenEnvelopeIds = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+    private val relayBackoffSec = ConcurrentHashMap<String, Long>()
+    private val relayFirstOpenDone = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+    @Volatile private var lastConnectedCbMs: Long = 0L
 
     private var ntfyWs: WebSocket? = null
     @Volatile private var ntfyConnected: Boolean = false
@@ -153,6 +157,40 @@ object OnlineBlindRelay {
         updateConnectionState()
     }
 
+    @Volatile private var lastRefreshReqMs: Long = 0L
+
+    fun refreshSubscriptionsAndKeepAlive(force: Boolean = false) {
+        val nowMs = System.currentTimeMillis()
+        if (!force && (nowMs - lastRefreshReqMs) < 45_000L) { ensureConnected(); return }
+        lastRefreshReqMs = nowMs
+        if (!enabled || !networkAvailable || subscribedTopics.isEmpty()) return
+        if (torRequired && torReadyPort <= 0) return
+        ensureConnected()
+        val since = (System.currentTimeMillis() / 1000L) - 3600L
+        val tagsJson = JSONArray(subscribedTopics.map { NostrCrypto.sha256Hex(it) })
+        val filter = JSONObject().apply {
+            put("kinds", JSONArray(listOf(NOSTR_KIND)))
+            put("#p", tagsJson)
+            put("since", since)
+        }
+        val reqMsg = JSONArray().apply {
+            put("REQ")
+            put("sada_sub")
+            put(filter)
+        }.toString()
+        for ((url, ws) in nostrSockets) {
+            if (nostrConnected.contains(url)) {
+                val sent = runCatching { ws.send(reqMsg) }.getOrDefault(false)
+                if (!sent) {
+                    nostrSockets.remove(url)
+                    nostrConnected.remove(url)
+                    connectSingleNostrRelay(url)
+                }
+            }
+        }
+        updateConnectionState()
+    }
+
     fun ensureConnected() {
         if (!enabled || !networkAvailable || subscribedTopics.isEmpty()) return
         for (relayUrl in defaultNostrRelays) {
@@ -189,73 +227,113 @@ object OnlineBlindRelay {
     private fun connectSingleNostrRelay(relayUrl: String) {
         if (torRequired && torReadyPort <= 0) return
         if (!enabled || !networkAvailable || subscribedTopics.isEmpty()) return
-        val req = Request.Builder().url(relayUrl).build()
-        val ws = client.newWebSocket(req, object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) {
-                nostrConnected.add(relayUrl)
-                updateConnectionState()
-                val since = (System.currentTimeMillis() / 1000L) - 43200L
-                val tagsJson = JSONArray(subscribedTopics.map { NostrCrypto.sha256Hex(it) })
-                val filter = JSONObject().apply {
-                    put("kinds", JSONArray(listOf(NOSTR_KIND)))
-                    put("#p", tagsJson)
-                    put("since", since)
+        synchronized(nostrSockets) {
+            if (nostrSockets.containsKey(relayUrl)) return
+            val req = Request.Builder().url(relayUrl).build()
+            val ws = client.newWebSocket(req, object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    if (nostrSockets[relayUrl] !== webSocket) {
+                        runCatching { webSocket.close(1000, "stale") }
+                        return
+                    }
+                    nostrConnected.add(relayUrl)
+                    updateConnectionState()
+                    val lookbackSec = if (relayFirstOpenDone.add(relayUrl)) 43200L else 300L
+                    val since = (System.currentTimeMillis() / 1000L) - lookbackSec
+                    val tagsJson = JSONArray(subscribedTopics.map { NostrCrypto.sha256Hex(it) })
+                    val filter = JSONObject().apply {
+                        put("kinds", JSONArray(listOf(NOSTR_KIND)))
+                        put("#p", tagsJson)
+                        put("since", since)
+                    }
+                    val reqMsg = JSONArray().apply {
+                        put("REQ")
+                        put("sada_sub")
+                        put(filter)
+                    }.toString()
+                    webSocket.send(reqMsg)
+                    Log.d(TAG, "Nostr relay connected: $relayUrl")
+                    val now = System.currentTimeMillis()
+                    if (now - lastConnectedCbMs > 5_000L) {
+                        lastConnectedCbMs = now
+                        onRelayConnected?.invoke()
+                    }
                 }
-                val reqMsg = JSONArray().apply {
-                    put("REQ")
-                    put("sada_sub")
-                    put(filter)
-                }.toString()
-                webSocket.send(reqMsg)
-                Log.d(TAG, "Nostr relay connected: $relayUrl"); onRelayConnected?.invoke()
-            }
 
-            override fun onMessage(webSocket: WebSocket, text: String) {
-                if (text.length > 262_144) return
-                runCatching {
-                    val arr = JSONArray(text)
-                    val kindTag = arr.optString(0)
-                    if (arr.length() >= 3 && kindTag == "EVENT") {
-                        
-                        val ev = arr.optJSONObject(2) ?: return
-                        if (ev.optInt("kind", -1) != 1059) return
-                        if (ev.optString("id").length != 64 || ev.optString("pubkey").length != 64 || ev.optString("sig").length != 128) return
-                        val content = ev.optString("content", "")
-                        if (content.isEmpty() || content.length > 200_000) return
-                        deliverPayload(content)
-                    } else if (arr.length() >= 3 && kindTag == "OK") {
-                        val evId = arr.optString(1)
-                        val accepted = arr.optBoolean(2, false)
-                        if (accepted) {
-                            pendingOkCallbacks.remove(evId)?.invoke(true)
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    if (text.length > 262_144) return
+                    runCatching {
+                        val arr = JSONArray(text)
+                        val kindTag = arr.optString(0)
+                        if (arr.length() >= 3 && kindTag == "EVENT") {
+                            val ev = arr.optJSONObject(2) ?: return
+                            if (ev.optInt("kind", -1) != 1059) return
+                            if (ev.optString("id").length != 64 || ev.optString("pubkey").length != 64 || ev.optString("sig").length != 128) return
+                            val content = ev.optString("content", "")
+                            if (content.isEmpty() || content.length > 200_000) return
+                            deliverPayload(content)
+                        } else if (arr.length() >= 3 && kindTag == "OK") {
+                            val evId = arr.optString(1)
+                            val accepted = arr.optBoolean(2, false)
+                            if (accepted) {
+                                relayBackoffSec[relayUrl] = 3L
+                                pendingOkCallbacks.remove(evId)?.invoke(true)
+                            } else {
+                                Log.w(TAG, "Relay REJECTED $relayUrl: ${arr.optString(3)}")
+                            }
+                        } else if (kindTag == "EOSE") {
+                            relayBackoffSec[relayUrl] = 3L
+                        } else if (arr.length() >= 2 && kindTag == "CLOSED") {
+                            Log.w(TAG, "Relay CLOSED $relayUrl: ${arr.optString(2)}")
+                            reconnectExecutor.schedule({
+                                if (enabled && nostrSockets[relayUrl] === webSocket && nostrConnected.contains(relayUrl)) {
+                                    val since = (System.currentTimeMillis() / 1000L) - 300L
+                                    val tagsJson = JSONArray(subscribedTopics.map { NostrCrypto.sha256Hex(it) })
+                                    val filter = JSONObject().apply {
+                                        put("kinds", JSONArray(listOf(NOSTR_KIND)))
+                                        put("#p", tagsJson)
+                                        put("since", since)
+                                    }
+                                    val reqMsg = JSONArray().apply { put("REQ"); put("sada_sub"); put(filter) }.toString()
+                                    runCatching { webSocket.send(reqMsg) }
+                                }
+                            }, 5L, TimeUnit.SECONDS)
                         }
                     }
                 }
-            }
 
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                nostrConnected.remove(relayUrl)
-                nostrSockets.remove(relayUrl)
-                updateConnectionState()
-                if (enabled) {
-                    reconnectExecutor.schedule({
-                        if (enabled && !nostrConnected.contains(relayUrl)) connectSingleNostrRelay(relayUrl)
-                    }, 3L, TimeUnit.SECONDS)
+                private fun handleDisconnect(webSocket: WebSocket, reason: String) {
+                    val isCurrent = synchronized(nostrSockets) {
+                        if (nostrSockets[relayUrl] === webSocket) {
+                            nostrSockets.remove(relayUrl)
+                            nostrConnected.remove(relayUrl)
+                            true
+                        } else false
+                    }
+                    if (!isCurrent) return
+                    Log.d(TAG, "Relay disconnected $relayUrl: $reason")
+                    updateConnectionState()
+                    if (enabled && networkAvailable) {
+                        val delaySec = relayBackoffSec[relayUrl] ?: 3L
+                        relayBackoffSec[relayUrl] = (delaySec * 2L).coerceAtMost(60L)
+                        reconnectExecutor.schedule({
+                            if (enabled && networkAvailable && !nostrSockets.containsKey(relayUrl)) {
+                                connectSingleNostrRelay(relayUrl)
+                            }
+                        }, delaySec, TimeUnit.SECONDS)
+                    }
                 }
-            }
 
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                nostrConnected.remove(relayUrl)
-                nostrSockets.remove(relayUrl)
-                updateConnectionState()
-                if (enabled) {
-                    reconnectExecutor.schedule({
-                        if (enabled && !nostrConnected.contains(relayUrl)) connectSingleNostrRelay(relayUrl)
-                    }, 3L, TimeUnit.SECONDS)
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    handleDisconnect(webSocket, t.message ?: "failure")
                 }
-            }
-        })
-        nostrSockets[relayUrl] = ws
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    handleDisconnect(webSocket, "closed $code $reason")
+                }
+            })
+            nostrSockets[relayUrl] = ws
+        }
     }
 
     private fun connectNtfyWebSocket() {
@@ -307,7 +385,7 @@ object OnlineBlindRelay {
                 val msgUid = msg.split("|", limit = 4).getOrNull(1) ?: msg.hashCode().toString()
                 val now = System.currentTimeMillis()
                 val prev = recentEnvelopeMs[msgUid]
-                if (prev == null || now - prev > 2_500L) {
+                if (prev == null || now - prev > 15_000L) {
                     recentEnvelopeMs[msgUid] = now
                     if (recentEnvelopeMs.size > 1500) recentEnvelopeMs.clear()
                     onEnvelopeReceived?.invoke(msg)
@@ -357,6 +435,10 @@ object OnlineBlindRelay {
         if (nostrSockets.isNotEmpty()) { publishExecutor.execute {
             runCatching {
                 val eventJson = NostrCrypto.buildSignedEventJson(NostrCrypto.sha256Hex(topic), dtnEnvelope, NOSTR_KIND)
+                val evId = Regex("\"id\":\"([0-9a-f]{64})\"").find(eventJson)?.groupValues?.get(1)
+                if (evId != null && onResult != null) {
+                    pendingOkCallbacks[evId] = onResult
+                }
                 var sentCount = 0
                 for ((url, ws) in nostrSockets) {
                     if (nostrConnected.contains(url) && ws.send(eventJson)) {
@@ -364,16 +446,17 @@ object OnlineBlindRelay {
                     }
                 }
                 if (sentCount > 0) {
-                    val evId = Regex("\"id\":\"([0-9a-f]{64})\"").find(eventJson)?.groupValues?.get(1)
                     if (evId != null && onResult != null) {
-                        pendingOkCallbacks[evId] = onResult
                         reconnectExecutor.schedule({
                             pendingOkCallbacks.remove(evId)?.let { cb -> ensureConnected(); cb(false) }
                         }, 3500L, TimeUnit.MILLISECONDS)
                     } else {
                         onResult?.invoke(true)
                     }
-                } else { ensureConnected(); onResult?.invoke(false) }
+                } else {
+                    if (evId != null) pendingOkCallbacks.remove(evId)
+                    ensureConnected(); onResult?.invoke(false)
+                }
             }
         }; return }
 

@@ -817,6 +817,15 @@ fun ChatApp(
                     OutlinedButton(onClick = { showChatInfoDialog = false; showSafetyDialog = true }, modifier = Modifier.fillMaxWidth()) {
                         Text(SadaStrings.tr("عرض رقم الأمان", "View Safety Number"))
                     }
+                    if (!isGrp) {
+                        OutlinedButton(onClick = {
+                            showChatInfoDialog = false
+                            ChatRepository.resetAndResyncPqSession(context, infoChat)
+                            android.widget.Toast.makeText(context, SadaStrings.tr("تم إرسال طلب إعادة مزامنة التشفير", "Encryption resync sent"), android.widget.Toast.LENGTH_SHORT).show()
+                        }, modifier = Modifier.fillMaxWidth()) {
+                            Text(SadaStrings.tr("🔄 إعادة مزامنة التشفير (PQ)", "🔄 Resync Encryption (PQ)"))
+                        }
+                    }
                     if (isGrp) {
                         var rosterRefresh by remember { mutableIntStateOf(0) }
                         var showAddMemberPicker by remember { mutableStateOf(false) }

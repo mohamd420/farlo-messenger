@@ -209,6 +209,7 @@ object ChatRepository {
             mainHandler.postDelayed({
                 val stillUnacked = _conversations.value[chatId]?.firstOrNull { it.uid == msgUid }?.statusBadge != "✓✓"
                 if (stillUnacked && _onlineEnabled.value) {
+                    /* sender never wipes active PQ session on slow ACK */
                     if (waitMs == 4_000L && (BleManager.isHandshakeCompleted || BleManager.peers.value.isNotEmpty())) { // Hybrid BLE failover
                         cryptoExecutor.execute {
                             val bleKey = sessionKey
@@ -274,6 +275,7 @@ object ChatRepository {
     private val distributedGrpKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private val pendingGroupBundles = java.util.Collections.synchronizedList(mutableListOf<Triple<String, Int, String>>())
     private val groupAckReceivers = java.util.concurrent.ConcurrentHashMap<String, MutableSet<String>>()
+    private val autoPqResyncLastMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
     @Volatile private var lastPqResyncBroadcastMs: Long = 0L
 
     fun getShareableContactCode(): String {
@@ -640,6 +642,8 @@ object ChatRepository {
                     return
                 }
                 if (destTag == myTag || destTag == "*") {
+                val alreadySeen = synchronized(deliveredDtnIds) { deliveredDtnIds.contains(bundleUid) }
+                if (alreadySeen) return
                     if (true) {
                         val decryptedInner = when {
                             rawBody.startsWith("BOX:") -> {
@@ -653,19 +657,28 @@ object ChatRepository {
                                 } else null
                             }
                             rawBody.startsWith("PQR2:") -> {
-                                runCatching {
-                                    val pkt = Base64.decode(rawBody.removePrefix("PQR2:"), Base64.NO_WRAP)
-                                    val combined = NativeBridgeV3.pqRatchetDecryptAny(pkt) ?: run {
-                            BleManager.setStatus(com.desertcomm.ui.SadaStrings.tr("⚠️ وصلت رسالة مشفّرة (PQ) بدون جلسة مطابقة", "⚠️ Encrypted PQ message received without matching session"))
-                            return@runCatching null
+                            runCatching {
+                                val pkt = Base64.decode(rawBody.removePrefix("PQR2:"), Base64.NO_WRAP)
+                                synchronized(pqActiveTags) {
+                                    val combined = NativeBridgeV3.pqRatchetDecryptAny(pkt)
+                                    if (combined == null) {
+                                        BleManager.setStatus(com.desertcomm.ui.SadaStrings.tr("⚠️ وصلت رسالة مشفّرة (PQ) بدون جلسة مطابقة", "⚠️ Encrypted PQ message received without matching session"))
+                                        null
+                                    } else {
+                                        val sep = combined.indexOf('|'.code.toByte())
+                                        if (sep <= 0) {
+                                            null
+                                        } else {
+                                            val matchedTag = String(combined, 0, sep, Charsets.UTF_8)
+                                            val st = NativeBridgeV3.pqExportSession(matchedTag)
+                                            if (st != null && HardwareKeystore.savePqSessionState(appContext, matchedTag, st)) {
+                                                String(combined, sep + 1, combined.size - sep - 1, Charsets.UTF_8)
+                                            } else null
+                                        }
+                                    }
+                                }
+                            }.getOrNull()
                         }
-                                    val sep = combined.indexOf('|'.code.toByte())
-                                    if (sep <= 0) return@runCatching null
-                                    val matchedTag = String(combined, 0, sep, Charsets.UTF_8)
-                                    val st = NativeBridgeV3.pqExportSession(matchedTag) ?: return@runCatching null; if (!HardwareKeystore.savePqSessionState(appContext, matchedTag, st)) return@runCatching null
-                                    String(combined, sep + 1, combined.size - sep - 1, Charsets.UTF_8)
-                                }.getOrNull()
-                            }
                             rawBody.startsWith("PQR:") -> {
                                 runCatching {
                                     val pqrParts = rawBody.removePrefix("PQR:").split(":", limit = 2)
@@ -693,32 +706,56 @@ object ChatRepository {
                                 if (!verifyAndPinSenderKeys(appContext, sender, pubParts[0], pubParts.getOrNull(1), canonicalStr.toByteArray(Charsets.UTF_8))) return
                                 if (_blockedPeers.value.contains(sender)) return; if (!markDeliveredOnce(appContext, signedDedupId)) return
                                 if (body == "PQ_RESET") { pqActiveTags.remove(blindDestTag(sender)); pqOfferedPeers.remove(sender); appendMessage(sender, ChatMessage(com.desertcomm.ui.SadaStrings.tr("⚠️ تم إعادة ضبط جلسة التشفير الكمي — تحقق من رقم الأمان", "⚠️ PQ session reset — verify Safety Number"), isMe = false, timeText = nowTime())); return }
-                                if (body.startsWith("PQ_OFFER|")) { if (pqOfferedPeers.contains(sender) && localId > sender) return
-                                    val offerParts = body.removePrefix("PQ_OFFER|").split("|", limit = 2); val peerEk = runCatching { Base64.decode(offerParts[0].trim(), Base64.NO_WRAP) }.getOrNull(); val peerEphRatchet = offerParts.getOrNull(1)?.let { runCatching { Base64.decode(it.trim(), Base64.NO_WRAP) }.getOrNull() }?.takeIf { it.size == 32 }
-                                    val myPriv = myStaticPriv
-                                    val peerPub = HardwareKeystore.getPeerPublicKey(appContext, sender)
-                                    if (peerEk != null && myPriv != null && peerPub != null) {
-                                        val ct = NativeBridgeV3.pqInitiateSession(blindDestTag(sender), peerEk, myPriv, peerPub, peerEphRatchet ?: peerPub)
-                                        if (ct != null) {
-                                            val pqSt = NativeBridgeV3.pqExportSession(blindDestTag(sender)); if (pqSt != null && HardwareKeystore.savePqSessionState(appContext, blindDestTag(sender), pqSt)) { pqActiveTags.add(blindDestTag(sender)) } else return
-                                            sendControlEnvelope(appContext, sender, "PQ_ACCEPT|" + Base64.encodeToString(ct, Base64.NO_WRAP), SendTransportMode.LOCAL_DIRECT)
-                                        }
+                                if (body.startsWith("PQ_OFFER|")) {
+                                val offerParts = body.removePrefix("PQ_OFFER|").split("|", limit = 3)
+                                val isForce = offerParts.getOrNull(2)?.trim() == "FORCE"
+                                if (!isForce && pqOfferedPeers.contains(sender) && localId > sender) return
+                                val peerEk = runCatching { Base64.decode(offerParts[0].trim(), Base64.NO_WRAP) }.getOrNull()
+                                val peerEphRatchet = offerParts.getOrNull(1)?.let { runCatching { Base64.decode(it.trim(), Base64.NO_WRAP) }.getOrNull() }?.takeIf { it.size == 32 }
+                                val myPriv = myStaticPriv
+                                val peerPub = HardwareKeystore.getPeerPublicKey(appContext, sender)
+                                if (peerEk != null && myPriv != null && peerPub != null) {
+                                    val ct = synchronized(pqActiveTags) {
+                                        val c = NativeBridgeV3.pqInitiateSession(blindDestTag(sender), peerEk, myPriv, peerPub, peerEphRatchet ?: peerPub)
+                                        if (c != null) {
+                                            val pqSt = NativeBridgeV3.pqExportSession(blindDestTag(sender))
+                                            if (pqSt != null && HardwareKeystore.savePqSessionState(appContext, blindDestTag(sender), pqSt)) {
+                                                pqActiveTags.add(blindDestTag(sender))
+                                                c
+                                            } else null
+                                        } else null
                                     }
-                                    return
+                                    if (ct != null) {
+                                        val suffix = if (isForce) "|FORCE" else ""
+                                        sendControlEnvelope(appContext, sender, "PQ_ACCEPT|" + Base64.encodeToString(ct, Base64.NO_WRAP) + suffix, SendTransportMode.LOCAL_DIRECT)
+                                        if (isForce) BleManager.setStatus(com.desertcomm.ui.SadaStrings.tr("🔄 تمت إعادة مزامنة التشفير (PQ) بنجاح", "🔄 PQ encryption resynced"))
+                                    }
                                 }
-                                if (body.startsWith("PQ_ACCEPT|")) { if (pqActiveTags.contains(blindDestTag(sender)) && localId < sender) return
-                                    val ct = runCatching { Base64.decode(body.removePrefix("PQ_ACCEPT|").trim(), Base64.NO_WRAP) }.getOrNull()
-                                    val myPriv = myStaticPriv
-                                    val dk = myPqDk
-                                    val peerPub = HardwareKeystore.getPeerPublicKey(appContext, sender)
-                                    if (ct != null && myPriv != null && dk != null && peerPub != null) {
+                                return
+                            }
+                            if (body.startsWith("PQ_ACCEPT|")) {
+                                val acceptParts = body.removePrefix("PQ_ACCEPT|").split("|", limit = 2)
+                                val isForce = acceptParts.getOrNull(1)?.trim() == "FORCE"
+                                if (!isForce && pqActiveTags.contains(blindDestTag(sender)) && localId < sender) return
+                                val ct = runCatching { Base64.decode(acceptParts[0].trim(), Base64.NO_WRAP) }.getOrNull()
+                                val myPriv = myStaticPriv
+                                val dk = myPqDk
+                                val peerPub = HardwareKeystore.getPeerPublicKey(appContext, sender)
+                                if (ct != null && myPriv != null && dk != null && peerPub != null) {
+                                    val ok = synchronized(pqActiveTags) {
                                         if (NativeBridgeV3.pqAcceptSession(blindDestTag(sender), dk, ct, myPriv, peerPub, myPqRatchetPriv ?: myPriv)) {
-                                            val pqSt = NativeBridgeV3.pqExportSession(blindDestTag(sender)); if (pqSt != null && HardwareKeystore.savePqSessionState(appContext, blindDestTag(sender), pqSt)) { pqActiveTags.add(blindDestTag(sender)) } else return
-                                        }
+                                            val pqSt = NativeBridgeV3.pqExportSession(blindDestTag(sender))
+                                            if (pqSt != null && HardwareKeystore.savePqSessionState(appContext, blindDestTag(sender), pqSt)) {
+                                                pqActiveTags.add(blindDestTag(sender))
+                                                true
+                                            } else false
+                                        } else false
                                     }
-                                    return
+                                    if (ok && isForce) BleManager.setStatus(com.desertcomm.ui.SadaStrings.tr("🔄 تمت إعادة مزامنة التشفير (PQ) بنجاح", "🔄 PQ encryption resynced"))
                                 }
-                                if (body.startsWith("PROFILE_NAME|")) {
+                                return
+                            }
+                            if (body.startsWith("PROFILE_NAME|")) {
                         val pname = body.removePrefix("PROFILE_NAME|").trim().take(40)
                         if (pname.isNotEmpty()) {
                             HardwareKeystore.setPeerProfileName(appContext, sender, pname)
@@ -1284,6 +1321,24 @@ object ChatRepository {
             ?: id
     }
 
+    fun resetAndResyncPqSession(context: Context, peerId: String) {
+        val pid = peerId.trim().uppercase()
+        if (pid.startsWith("GRP-")) return
+        cryptoExecutor.execute {
+            val tag = blindDestTag(pid)
+            pqActiveTags.remove(tag)
+            pqOfferedPeers.remove(pid)
+            context.getSharedPreferences("farlo_pq_sessions_v3", Context.MODE_PRIVATE).edit().remove(tag).commit()
+            ensurePqKeys()
+            myPqEk?.let { ek ->
+                val offer = "PQ_OFFER|" + Base64.encodeToString(ek, Base64.NO_WRAP) + "|" + (myPqRatchetPub?.let { Base64.encodeToString(it, Base64.NO_WRAP) } ?: "") + "|FORCE"
+                sendControlEnvelope(context, pid, offer, SendTransportMode.LOCAL_DIRECT)
+            }
+            OnlineBlindRelay.refreshSubscriptionsAndKeepAlive()
+            BleManager.setStatus(com.desertcomm.ui.SadaStrings.tr("🔄 تمت إعادة مزامنة التشفير تلقائياً", "🔄 Encryption resynced"))
+        }
+    }
+
     fun setMyDisplayName(context: Context, rawName: String) {
         val clean = rawName.trim().take(40)
         HardwareKeystore.setMyDisplayName(context, clean)
@@ -1618,7 +1673,7 @@ object ChatRepository {
                 groupKey != null -> runCatching {
                     encryptGroupMessage(appContext, chatId, groupKey, innerPayload)!!
                 }.getOrElse { return@execute }
-                recipientPub != null && pqActiveTags.contains(blindDestTag(chatId)) && !controlBody.startsWith("PQ_") -> runCatching {
+                recipientPub != null && pqActiveTags.contains(blindDestTag(chatId)) && !controlBody.startsWith("PQ_") && !controlBody.startsWith("ACK|") && !controlBody.startsWith("PROFILE_NAME|") -> runCatching {
                     val pkt = synchronized(pqActiveTags) {
                         val p = NativeBridgeV3.pqRatchetEncrypt(blindDestTag(chatId), padEnvelopePayload(innerPayload).toByteArray(Charsets.UTF_8))!!
                         val st = NativeBridgeV3.pqExportSession(blindDestTag(chatId)) ?: error("PQ export failed")
@@ -1636,7 +1691,7 @@ object ChatRepository {
 
             val destTag = blindDestTag(chatId)
             val dtnEnvelope = "DTN|${UUID.randomUUID().toString().take(8)}|$destTag|0|$encryptedBody"
-            val isImportantCtrl = controlBody.startsWith("GRP_WELCOME|") || controlBody.startsWith("GRP_KICKED|") || controlBody.startsWith("GRP_SK|") || controlBody.startsWith("GRP_HIST|")
+            val isImportantCtrl = controlBody.startsWith("GRP_WELCOME|") || controlBody.startsWith("GRP_KICKED|") || controlBody.startsWith("GRP_SK|") || controlBody.startsWith("GRP_HIST|") || controlBody.startsWith("PQ_OFFER|") || controlBody.startsWith("PQ_ACCEPT|")
 
             fun enqueueControlToDtn() {
                 if (!isImportantCtrl) return
