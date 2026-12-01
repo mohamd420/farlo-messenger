@@ -121,6 +121,7 @@ object EncryptedBackupManager {
         val bundle = JSONObject(String(plain, Charsets.UTF_8))
         val editor = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
         var restoredItems = 0
+        val newlyImportedGroupIds = mutableSetOf<String>()
 
         val allowedStrings = setOf("my_display_name", "app_lang_override", "network_e2ee_passphrase")
         val allowedBooleans = setOf("ui_dark_mode", "notif_muted", "online_relay_enabled", "tor_proxy_enabled", "screen_security_enabled")
@@ -150,7 +151,7 @@ object EncryptedBackupManager {
                         val rj = bundle.optJSONObject("grp_rosters")?.optString(gid, "") ?: ""
                         val roster = if (rj.length in 10..65536) GroupAdminManager.fromJson(rj) else null
                         if (Regex("^GRP-[A-Z0-9]{8,32}$").matches(gid) && gkBytes != null && gkBytes.size == 32 && HardwareKeystore.getGroupKey(context, gid) == null && roster != null && roster.groupId.equals(gid, ignoreCase = true) && GroupAdminManager.verifyRoster(context, roster, expectedKeyHashB64 = GroupAdminManager.sha256B64(gkBytes))) {
-                            HardwareKeystore.saveGroup(context, gid, roster.name, gkBytes)
+                            HardwareKeystore.saveGroup(context, gid, roster.name, gkBytes); newlyImportedGroupIds.add(gid)
                             restoredItems++
                         }
                     }
@@ -172,6 +173,7 @@ object EncryptedBackupManager {
                     val roster = GroupAdminManager.fromJson(rj)
                     val localKey = HardwareKeystore.getGroupKey(context, gid)
                     val existing = GroupAdminManager.loadRoster(context, gid)
+                    if (existing == null && !newlyImportedGroupIds.contains(gid)) return@forEach
                     val expectedAdmin = existing?.adminId
                     val epochValid = roster != null && roster.epoch in 1..1_000_000 && (existing == null || roster.epoch >= existing.epoch)
                     if (roster != null && localKey != null && epochValid && roster.groupId.equals(gid, ignoreCase = true) &&

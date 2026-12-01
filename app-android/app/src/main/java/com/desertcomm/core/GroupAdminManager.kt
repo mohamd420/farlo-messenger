@@ -75,7 +75,7 @@ object GroupAdminManager {
         expectedAdminId: String? = null,
         expectedKeyHashB64: String? = null
     ): Boolean {
-        if (!roster.groupId.startsWith("GRP-") || roster.epoch < 1 || roster.members.isEmpty()) return false
+        if (!roster.groupId.startsWith("GRP-") || roster.epoch !in 1..1_000_000 || roster.members.isEmpty()) return false
         if (expectedAdminId != null && !roster.adminId.equals(expectedAdminId, ignoreCase = true)) return false
         if (expectedKeyHashB64 != null && roster.keyHashB64 != expectedKeyHashB64) return false
         val adminEntry = roster.members.firstOrNull { it.id.equals(roster.adminId, ignoreCase = true) } ?: return false

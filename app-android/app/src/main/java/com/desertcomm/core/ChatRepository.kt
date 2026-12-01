@@ -160,7 +160,7 @@ object ChatRepository {
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val cryptoExecutor = Executors.newFixedThreadPool(4)
+    private val cryptoExecutor = java.util.concurrent.ThreadPoolExecutor(4, 4, 60L, java.util.concurrent.TimeUnit.SECONDS, java.util.concurrent.ArrayBlockingQueue(256), java.util.concurrent.ThreadPoolExecutor.DiscardPolicy())
     private val mediaExecutor = java.util.concurrent.ThreadPoolExecutor(2, 2, 30L, java.util.concurrent.TimeUnit.SECONDS, java.util.concurrent.ArrayBlockingQueue(8), java.util.concurrent.ThreadPoolExecutor.DiscardPolicy())
     private val diskExecutor = Executors.newSingleThreadExecutor()
     private val dtnScheduler = Executors.newSingleThreadScheduledExecutor()
@@ -276,6 +276,7 @@ object ChatRepository {
     private val pendingGroupBundles = java.util.Collections.synchronizedList(mutableListOf<Triple<String, Int, String>>())
     private val grpSkReqCooldownMs = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Long>>()
     private val grpSkReplyCooldownMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val grpSkGroupRateMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val seenBundleUids = java.util.Collections.synchronizedSet(java.util.LinkedHashSet<String>())
     private val groupAckReceivers = java.util.concurrent.ConcurrentHashMap<String, MutableSet<String>>()
     private val autoPqResyncLastMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
@@ -394,10 +395,8 @@ object ChatRepository {
             }
         }
         WifiDirectManager.onConnectedReady = {
-            cryptoExecutor.execute {
-                val relays = NativeBridgeV3.dtnListRelayBundles(System.currentTimeMillis()) ?: emptyArray()
-                relays.forEach { WifiDirectManager.sendFrame(it) }
-            }
+            // F-05: Do not auto-flush unauthenticated DTN queue over raw Wi-Fi Direct; only explicit E2EE messages are sent
+            BleManager.setStatus(com.desertcomm.ui.SadaStrings.tr("Wi-Fi Direct جاهز (تشفير طرفي نشط)", "Wi-Fi Direct ready (E2EE active)"))
         }
         WifiDirectManager.start(appContext)
         WispLanMesh.onPacketReceived = { pkt ->
@@ -474,13 +473,21 @@ object ChatRepository {
                     if (shard.size < 4) return@execute
                     val totalShards = ByteBuffer.wrap(shard, 0, 2).short.toInt() and 0xFFFF
                     val shardIdx = ByteBuffer.wrap(shard, 2, 2).short.toInt() and 0xFFFF
-                    if (totalShards !in 1..512 || shardIdx !in 0 until totalShards) return@execute
+                    if (totalShards !in 1..512 || shardIdx !in 0 until totalShards || shard.size > 65_536) return@execute
                     synchronized(pendingMessages) {
                         if (completedMsgIds.contains(msgId)) return@execute
                         if (!pendingMessages.containsKey(msgId) && pendingMessages.size >= 32) {
                             pendingMessages.keys.firstOrNull()?.let { pendingMessages.remove(it) }
                         }
+                        val totalBufferedBytes = pendingMessages.values.sumOf { lst -> lst.sumOf { it.size } }
+                        if (totalBufferedBytes + shard.size > 2_097_152) return@execute
                         val list = pendingMessages.getOrPut(msgId) { mutableListOf() }
+                        if (list.isNotEmpty()) {
+                            val expectedTotal = ByteBuffer.wrap(list[0], 0, 2).short.toInt() and 0xFFFF
+                            if (expectedTotal != totalShards) return@execute
+                        }
+                        val msgBytes = list.sumOf { it.size }
+                        if (msgBytes + shard.size > 524_288) return@execute
                         if (list.none { it.size >= 4 && ((ByteBuffer.wrap(it, 2, 2).short.toInt() and 0xFFFF) == shardIdx) }) {
                             list.add(shard)
                         }
@@ -584,13 +591,21 @@ object ChatRepository {
                             }
                             val cdKey = "$matchedGroupId|$epNow|$peekStagHex"
                             val nowReq = System.currentTimeMillis()
-                            val prevCd = grpSkReqCooldownMs[cdKey]
-                            val waitMs = prevCd?.second ?: 30_000L
-                            if (prevCd == null || nowReq - prevCd.first >= waitMs) {
-                                grpSkReqCooldownMs[cdKey] = nowReq to (waitMs * 2L).coerceAtMost(300_000L)
-                                GroupAdminManager.loadRoster(appContext, matchedGroupId)?.members?.forEach { m ->
-                                    if (!m.id.equals(_myId.value, ignoreCase = true)) {
-                                        sendControlEnvelope(appContext, m.id, "GRP_SK_REQ|$matchedGroupId|$epNow", SendTransportMode.LOCAL_DIRECT)
+                            val lastGrpReq = grpSkGroupRateMs[matchedGroupId] ?: 0L
+                            if (nowReq - lastGrpReq >= 15_000L) {
+                                if (grpSkReqCooldownMs.size >= 64) {
+                                    grpSkReqCooldownMs.entries.removeIf { nowReq - it.value.first > 600_000L }
+                                    if (grpSkReqCooldownMs.size >= 64) grpSkReqCooldownMs.keys.firstOrNull()?.let { grpSkReqCooldownMs.remove(it) }
+                                }
+                                val prevCd = grpSkReqCooldownMs[cdKey]
+                                val waitMs = prevCd?.second ?: 30_000L
+                                if (prevCd == null || nowReq - prevCd.first >= waitMs) {
+                                    grpSkGroupRateMs[matchedGroupId] = nowReq
+                                    grpSkReqCooldownMs[cdKey] = nowReq to (waitMs * 2L).coerceAtMost(300_000L)
+                                    GroupAdminManager.loadRoster(appContext, matchedGroupId)?.members?.forEach { m ->
+                                        if (!m.id.equals(_myId.value, ignoreCase = true)) {
+                                            sendControlEnvelope(appContext, m.id, "GRP_SK_REQ|$matchedGroupId|$epNow", SendTransportMode.LOCAL_DIRECT)
+                                        }
                                     }
                                 }
                             }
@@ -1397,7 +1412,7 @@ object ChatRepository {
         val current = GroupAdminManager.loadRoster(context, gid) ?: return -1
         if (!current.adminId.equals(_myId.value, ignoreCase = true)) return -1
         val newKey = ByteArray(32).also { SecureRandom().nextBytes(it) }
-        val newEpoch = current.epoch + 1
+        if (current.epoch >= 1_000_000) return -1; val newEpoch = current.epoch + 1
         val newRoster = GroupAdminManager.createSignedRoster(priv, gid, current.name, newEpoch, current.adminId, current.members, GroupAdminManager.sha256B64(newKey)) ?: return -1
         if (!GroupAdminManager.saveRoster(context, newRoster)) return -1
         GroupAdminManager.clearSenderTagOwners(context, gid)
@@ -1554,7 +1569,7 @@ object ChatRepository {
         if (!current.adminId.equals(_myId.value, ignoreCase = true)) return false
         val newMem = buildMemberInfo(context, memberId) ?: return false
         if (current.members.any { it.id.equals(newMem.id, ignoreCase = true) }) return true
-        val newEpoch = current.epoch + 1
+        if (current.epoch >= 1_000_000) return false; val newEpoch = current.epoch + 1
         val newKey = ByteArray(32).also { SecureRandom().nextBytes(it) }
         val newMembers = (current.members + newMem).distinctBy { it.id.uppercase() }
         val newRoster = GroupAdminManager.createSignedRoster(priv, gid, current.name, newEpoch, current.adminId, newMembers, GroupAdminManager.sha256B64(newKey)) ?: return false
@@ -1591,7 +1606,7 @@ object ChatRepository {
         if (memberId.equals(current.adminId, ignoreCase = true)) return false
         val remaining = current.members.filterNot { it.id.equals(memberId, ignoreCase = true) }
         if (remaining.size == current.members.size) return false
-        val newEpoch = current.epoch + 1
+        if (current.epoch >= 1_000_000) return false; val newEpoch = current.epoch + 1
         val newKey = ByteArray(32).also { SecureRandom().nextBytes(it) }
         val newRoster = GroupAdminManager.createSignedRoster(priv, gid, current.name, newEpoch, current.adminId, remaining, GroupAdminManager.sha256B64(newKey)) ?: return false
         if (!GroupAdminManager.saveRoster(context, newRoster)) return false
