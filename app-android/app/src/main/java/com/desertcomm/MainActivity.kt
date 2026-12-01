@@ -553,14 +553,31 @@ fun ChatApp(
                     mime.startsWith("audio/") -> "HDVOICE"
                     else -> "FILE"
                 }
-                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                    ?: error("تعذر قراءة الملف")
-                if (bytes.size > 14 * 1024 * 1024) {
+                val maxMediaBytes = 14 * 1024 * 1024
+                if (sizeBytes > maxMediaBytes.toLong()) {
                     android.os.Handler(android.os.Looper.getMainLooper()).post {
                         android.widget.Toast.makeText(context, "حجم الملف أكبر من الحد المسموح (14 MB)", android.widget.Toast.LENGTH_LONG).show()
                     }
                     return@runCatching
                 }
+                val bytes = context.contentResolver.openInputStream(uri)?.use { ins ->
+                    val baos = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(16384)
+                    var total = 0
+                    while (true) {
+                        val n = ins.read(buf)
+                        if (n <= 0) break
+                        total += n
+                        if (total > maxMediaBytes) {
+                            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                android.widget.Toast.makeText(context, "حجم الملف أكبر من الحد المسموح (14 MB)", android.widget.Toast.LENGTH_LONG).show()
+                            }
+                            return@runCatching
+                        }
+                        baos.write(buf, 0, n)
+                    }
+                    baos.toByteArray()
+                } ?: error("تعذر قراءة الملف")
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
                     android.widget.Toast.makeText(context, "جاري تشفير ورفع: $fileName", android.widget.Toast.LENGTH_SHORT).show()
                 }

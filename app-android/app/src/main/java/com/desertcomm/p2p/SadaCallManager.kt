@@ -81,7 +81,7 @@ object SadaCallManager {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val endedCallIds = LinkedHashSet<String>()
     private fun markCallEnded(cid: String) { if (cid.isEmpty() || cid.length > 64) return; synchronized(endedCallIds) { if (endedCallIds.size >= 256) { val it = endedCallIds.iterator(); if (it.hasNext()) { it.next(); it.remove() } }; endedCallIds.add(cid) } }
-    private fun isCallEnded(cid: String): Boolean = synchronized(endedCallIds) { isCallEnded(cid) }
+    private fun isCallEnded(cid: String): Boolean = synchronized(endedCallIds) { endedCallIds.contains(cid) }
     private val pendingRemoteIce = Collections.synchronizedList(mutableListOf<IceCandidate>())
 
     private var factory: PeerConnectionFactory? = null

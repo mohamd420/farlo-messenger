@@ -59,7 +59,7 @@ object BleManager {
     val SERVICE_UUID: UUID = UUID.fromString("0000ffff-0000-1000-8000-00805f9b34fb")
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val ioExecutor = Executors.newCachedThreadPool()
+    private val ioExecutor = Executors.newFixedThreadPool(3)
     private val writeExecutor = Executors.newSingleThreadExecutor()
 
     private var bluetoothAdapter: BluetoothAdapter? = null
@@ -132,11 +132,20 @@ object BleManager {
                     try {
                         while (true) {
                             val clientSock = srv.accept() ?: break
+                            if (activeSocket?.isConnected == true) {
+                                runCatching { clientSock.close() }
+                                continue
+                            }
                             isConnecting.set(false)
                             isServer = true
                             isHandshakeCompleted = false
                             stopScanning()
                             attachSocket(clientSock, serverMode = true)
+                            mainHandler.postDelayed({
+                                if (activeSocket === clientSock && !isHandshakeCompleted) {
+                                    runCatching { clientSock.close() }
+                                }
+                            }, 15_000L)
                         }
                     } catch (e: Exception) {
                         Log.d(TAG, "L2CAP server stopped: ${e.message}")

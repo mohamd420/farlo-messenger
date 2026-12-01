@@ -145,10 +145,12 @@ object EncryptedBackupManager {
                         }
                     }
                     k.startsWith("grp_key_GRP-") -> {
-                        val gid = k.removePrefix("grp_key_")
+                        val gid = k.removePrefix("grp_key_").trim().uppercase()
                         val gkBytes = runCatching { Base64.decode(v, Base64.NO_WRAP) }.getOrNull()
-                        if (gkBytes != null && gkBytes.size == 32) {
-                            HardwareKeystore.saveGroup(context, gid, gid, gkBytes)
+                        val rj = bundle.optJSONObject("grp_rosters")?.optString(gid, "") ?: ""
+                        val roster = if (rj.length in 10..65536) GroupAdminManager.fromJson(rj) else null
+                        if (Regex("^GRP-[A-Z0-9]{8,32}$").matches(gid) && gkBytes != null && gkBytes.size == 32 && HardwareKeystore.getGroupKey(context, gid) == null && roster != null && roster.groupId.equals(gid, ignoreCase = true) && GroupAdminManager.verifyRoster(context, roster, expectedKeyHashB64 = GroupAdminManager.sha256B64(gkBytes))) {
+                            HardwareKeystore.saveGroup(context, gid, roster.name, gkBytes)
                             restoredItems++
                         }
                     }
