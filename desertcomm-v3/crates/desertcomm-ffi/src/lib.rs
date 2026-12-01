@@ -430,6 +430,7 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_sealToRecipient(
     let eph_sec = X25519Priv::random_from_rng(OsRng);
     let eph_pub = X25519Pub::from(&eph_sec);
     let shared = eph_sec.diffie_hellman(&rpub);
+    if !shared.was_contributory() { throw(&mut env, "non-contributory recipient X25519 key"); return std::ptr::null_mut(); }
     let sym_key = blake3::derive_key("desertcomm-sealed-box-v3.1", shared.as_bytes());
 
     let cipher = XChaCha20Poly1305::new((&sym_key).into());
@@ -470,6 +471,7 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_openFromSender(
     let sec = X25519Priv::from(priv_arr);
     let eph_pub = X25519Pub::from(eph_arr);
     let shared = sec.diffie_hellman(&eph_pub);
+    if !shared.was_contributory() { throw(&mut env, "non-contributory ephemeral X25519 key"); return std::ptr::null_mut(); }
     let sym_key = blake3::derive_key("desertcomm-sealed-box-v3.1", shared.as_bytes());
 
     let cipher = XChaCha20Poly1305::new((&sym_key).into());
@@ -912,4 +914,55 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_grpInitSenderStat
     let chain = blind_crypto::group_ratchet::generate_random_sender_chain(epoch as u32);
     let st = chain.export_state();
     env.byte_array_from_slice(&st).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+fn farlo_from_hex(s: &str) -> Option<Vec<u8>> {
+    if s.len() % 2 != 0 { return None; }
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(s.len() / 2);
+    for i in (0..bytes.len()).step_by(2) {
+        let hi = (bytes[i] as char).to_digit(16)?;
+        let lo = (bytes[i + 1] as char).to_digit(16)?;
+        out.push(((hi << 4) | lo) as u8);
+    }
+    Some(out)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_verifyNostrEventK256(
+    mut env: JNIEnv,
+    _this: JObject,
+    id_hex: jni::objects::JString,
+    pubkey_hex: jni::objects::JString,
+    created_at: jni::sys::jlong,
+    kind: jni::sys::jint,
+    tags_json: jni::objects::JString,
+    content: jni::objects::JString,
+    sig_hex: jni::objects::JString,
+) -> jni::sys::jboolean {
+    use k256::schnorr::{Signature, VerifyingKey};
+    use k256::sha2::{Digest, Sha256};
+
+    let Ok(id_s): Result<String, _> = env.get_string(&id_hex).map(Into::into) else { return 0; };
+    let Ok(pk_s): Result<String, _> = env.get_string(&pubkey_hex).map(Into::into) else { return 0; };
+    let Ok(tags_s): Result<String, _> = env.get_string(&tags_json).map(Into::into) else { return 0; };
+    let Ok(body_s): Result<String, _> = env.get_string(&content).map(Into::into) else { return 0; };
+    let Ok(sig_s): Result<String, _> = env.get_string(&sig_hex).map(Into::into) else { return 0; };
+
+    let pk_lower = pk_s.to_ascii_lowercase();
+    let id_lower = id_s.to_ascii_lowercase();
+    if pk_lower.len() != 64 || id_lower.len() != 64 || sig_s.len() != 128 { return 0; }
+
+    let esc_body = farlo_json_esc(&body_s);
+    let canonical = format!("[0,\"{}\",{},{},{},{}]", pk_lower, created_at, kind, tags_s, esc_body);
+    let digest = Sha256::digest(canonical.as_bytes());
+    let mut id_bytes = [0u8; 32];
+    id_bytes.copy_from_slice(&digest);
+    if farlo_hex(&id_bytes) != id_lower { return 0; }
+
+    let Some(pk_bytes) = farlo_from_hex(&pk_lower) else { return 0; };
+    let Some(sig_bytes) = farlo_from_hex(&sig_s) else { return 0; };
+    let Ok(vk) = VerifyingKey::from_bytes(&pk_bytes) else { return 0; };
+    let Ok(sig) = Signature::try_from(sig_bytes.as_slice()) else { return 0; };
+    if vk.verify_raw(&id_bytes, &sig).is_ok() { 1 } else { 0 }
 }

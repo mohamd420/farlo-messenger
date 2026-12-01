@@ -551,7 +551,7 @@ object ChatRepository {
             if (parts.size == 5) {
                 val bundleUid = parts[1]
                 val destTag = parts[2]
-                val hops = parts[3].toIntOrNull() ?: 0
+                val hops = parts[3].toIntOrNull() ?: return; if (hops < 0 || hops > MAX_MESH_HOPS) return
                 val rawBody = parts[4]
                 val myTag = blindDestTag(localId)
 
@@ -673,7 +673,7 @@ object ChatRepository {
                                 if (priv != null) {
                                     runCatching {
                                         val box = Base64.decode(rawBody.removePrefix("BOX:"), Base64.NO_WRAP)
-                                        val pt = NativeBridgeV3.openFromSender(priv, box)!!
+                                        val pt = NativeBridgeV3.openFromSender(priv, box)!!; synchronized(seenBundleUids) { if (seenBundleUids.size >= 1500) seenBundleUids.clear(); seenBundleUids.add(bundleUid) }
                                         String(pt, Charsets.UTF_8)
                                     }.getOrNull()
                                 } else null
@@ -694,7 +694,7 @@ object ChatRepository {
                                             val matchedTag = String(combined, 0, sep, Charsets.UTF_8)
                                             val st = NativeBridgeV3.pqExportSession(matchedTag)
                                             if (st != null && HardwareKeystore.savePqSessionState(appContext, matchedTag, st)) {
-                                                String(combined, sep + 1, combined.size - sep - 1, Charsets.UTF_8)
+                                                synchronized(seenBundleUids) { if (seenBundleUids.size >= 1500) seenBundleUids.clear(); seenBundleUids.add(bundleUid) }; String(combined, sep + 1, combined.size - sep - 1, Charsets.UTF_8)
                                             } else null
                                         }
                                     }
@@ -834,11 +834,11 @@ object ChatRepository {
                                     return
                                 }
                                 if (body.startsWith("GRP_KICKED|")) {
-                                    val kp = body.split("|", limit = 3)
+                                    val kp = body.split("|", limit = 4)
                                     if (kp.size >= 2) {
                                         val gid = kp[1].trim().uppercase()
                                         val existing = GroupAdminManager.loadRoster(appContext, gid)
-                                        if (existing != null && existing.adminId.equals(sender, ignoreCase = true)) {
+                                        val kickEp = kp.getOrNull(3)?.toIntOrNull() ?: 0; if (existing != null && existing.adminId.equals(sender, ignoreCase = true) && (kickEp == 0 || kickEp >= existing.epoch)) {
                                             appendMessage(gid, ChatMessage("🚫 " + com.desertcomm.ui.SadaStrings.tr("تمت إزالتك من المجموعة من قبل المشرف", "You were removed from this group by the admin"), isMe = false, timeText = nowTime(), uid = signedMsgUid))
                                             GroupAdminManager.removeRoster(appContext, gid)
                                             _groups.value = HardwareKeystore.removeGroup(appContext, gid)
@@ -1591,7 +1591,7 @@ object ChatRepository {
         HardwareKeystore.rotateGroupKey(context, gid, newKey, newEpoch)
         distributedGrpKeys.removeIf { it.startsWith("$gid|") }
         pushGroupWelcomeToMembers(context, newRoster, newKey)
-        if (notifyRemoved) sendControlEnvelope(context, memberId, "GRP_KICKED|$gid|${current.name}", SendTransportMode.LOCAL_DIRECT)
+        if (notifyRemoved) sendControlEnvelope(context, memberId, "GRP_KICKED|$gid|${current.name}|$newEpoch", SendTransportMode.LOCAL_DIRECT)
         return true
     }
 

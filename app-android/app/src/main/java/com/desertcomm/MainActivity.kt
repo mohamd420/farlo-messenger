@@ -167,7 +167,7 @@ class MainActivity : ComponentActivity() {
             val tr = SadaStrings.current(activeLangCode)
             CompositionLocalProvider(LocalLayoutDirection provides if (tr.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
                 MaterialTheme(colorScheme = if (darkTheme) TelegramDarkScheme else TelegramLightScheme) {
-                    var isUnlocked by remember { mutableStateOf(!HardwareKeystore.isAppLockEnabled(this)) }
+                    val isUnlocked = appUnlockedState
                     var isDuressMode by remember { mutableStateOf(false) }
                     var pinTry by remember { mutableStateOf("") }
                     var pinErr by remember { mutableStateOf(false) }
@@ -194,7 +194,7 @@ class MainActivity : ComponentActivity() {
                                         Button(onClick = {
                                             if (HardwareKeystore.verifyAppLockPin(this@MainActivity, pinTry)) {
                                                 isDuressMode = false
-                                                isUnlocked = true
+                                                appUnlockedState = true
                                             } else {
                                                 pinErr = true
                                                 pinTry = ""
@@ -213,7 +213,7 @@ class MainActivity : ComponentActivity() {
                                                         object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
                                                             override fun onAuthenticationSucceeded(result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult?) {
                                                                 isDuressMode = false
-                                                                isUnlocked = true
+                                                                appUnlockedState = true
                                                             }
                                                         }
                                                     )
@@ -245,13 +245,22 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private var appUnlockedState by mutableStateOf(false)
+    private var lastPausedMs: Long = 0L
+
     override fun onResume() {
         super.onResume()
+        if (!HardwareKeystore.isAppLockEnabled(this)) {
+            appUnlockedState = true
+        } else if (lastPausedMs > 0L && (System.currentTimeMillis() - lastPausedMs) >= 3_000L) {
+            appUnlockedState = false
+        }
         ChatRepository.onUiVisibilityChanged(true)
     }
 
     override fun onPause() {
         super.onPause()
+        lastPausedMs = System.currentTimeMillis()
         ChatRepository.onUiVisibilityChanged(false)
     }
 }

@@ -125,8 +125,22 @@ object SadaCallManager {
     }
 
     private fun ungzipB64(b64: String): String {
+        if (b64.length > 16_384) throw IllegalArgumentException("Compressed SDP exceeds 16KB limit")
         val bytes = Base64.decode(b64, Base64.NO_WRAP)
-        return GZIPInputStream(ByteArrayInputStream(bytes)).use { it.readBytes().toString(Charsets.UTF_8) }
+        val maxOut = 32_768
+        val bos = ByteArrayOutputStream()
+        val buf = ByteArray(1024)
+        var total = 0
+        GZIPInputStream(ByteArrayInputStream(bytes)).use { gis ->
+            while (true) {
+                val n = gis.read(buf)
+                if (n <= 0) break
+                total += n
+                if (total > maxOut) throw IllegalArgumentException("Decompressed SDP exceeds 32KB limit")
+                bos.write(buf, 0, n)
+            }
+        }
+        return bos.toByteArray().toString(Charsets.UTF_8)
     }
 
     @Suppress("DEPRECATION")

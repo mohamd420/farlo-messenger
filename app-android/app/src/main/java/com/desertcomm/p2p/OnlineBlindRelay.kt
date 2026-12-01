@@ -275,9 +275,15 @@ object OnlineBlindRelay {
                         if (arr.length() >= 3 && kindTag == "EVENT") {
                             val ev = arr.optJSONObject(2) ?: return
                             if (ev.optInt("kind", -1) != 1059) return
-                            if (ev.optString("id").length != 64 || ev.optString("pubkey").length != 64 || ev.optString("sig").length != 128) return
+                            val evId = ev.optString("id")
+                            val evPub = ev.optString("pubkey")
+                            val evSig = ev.optString("sig")
+                            val evCreated = ev.optLong("created_at", -1L)
+                            val evTags = (ev.optJSONArray("tags")?.toString() ?: "[]").replace("\\/", "/")
+                            if (evId.length != 64 || evPub.length != 64 || evSig.length != 128 || evCreated <= 0L) return
                             val content = ev.optString("content", "")
                             if (content.isEmpty() || content.length > 200_000) return
+                            if (!com.desertcomm.core.NativeBridgeV3.verifyNostrEventK256(evId, evPub, evCreated, 1059, evTags, content, evSig)) return
                             lastEventSeenSec = System.currentTimeMillis() / 1000L; deliverPayload(content)
                         } else if (arr.length() >= 3 && kindTag == "OK") {
                             val evId = arr.optString(1)
@@ -389,7 +395,7 @@ object OnlineBlindRelay {
     private fun deliverPayload(msg: String) {
         when {
             msg.startsWith("DTN|") -> {
-                val msgUid = msg.split("|", limit = 4).getOrNull(1) ?: msg.hashCode().toString()
+                val msgUid = NostrCrypto.sha256Hex(msg)
                 val now = System.currentTimeMillis()
                 val prev = recentEnvelopeMs[msgUid]
                 if (prev == null || now - prev > 15_000L) {
