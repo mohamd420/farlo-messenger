@@ -856,12 +856,19 @@ object ChatRepository {
                                     if (ap.size == 3) {
                                         val gid = ap[1].trim().uppercase()
                                         val ackUid = ap[2].trim()
+                                        if (!UUID_STRICT_REGEX.matches(ackUid)) return
+                                        val hasPendingOutgoing = _conversations.value[gid]?.any { it.isMe && it.uid == ackUid && it.statusBadge != "✓✓" } == true
                                         val roster = GroupAdminManager.loadRoster(appContext, gid)
-                                        if (roster != null && roster.members.any { it.id.equals(sender, ignoreCase = true) }) {
+                                        if (hasPendingOutgoing && roster != null && roster.members.any { it.id.equals(sender, ignoreCase = true) }) {
                                             val needed = (roster.members.size - 1).coerceAtLeast(1)
-                                            val ackSet = groupAckReceivers.getOrPut(ackUid) { java.util.Collections.synchronizedSet(mutableSetOf()) }
+                                            val ackKey = "$gid|$ackUid"
+                                            if (!groupAckReceivers.containsKey(ackKey) && groupAckReceivers.size >= 512) {
+                                                groupAckReceivers.keys.firstOrNull()?.let { groupAckReceivers.remove(it) }
+                                            }
+                                            val ackSet = groupAckReceivers.getOrPut(ackKey) { java.util.Collections.synchronizedSet(mutableSetOf()) }
                                             ackSet.add(sender.uppercase())
                                             if (ackSet.size >= needed) {
+                                                groupAckReceivers.remove(ackKey)
                                                 applyDeliveryAck(gid, ackUid)
                                             }
                                         }

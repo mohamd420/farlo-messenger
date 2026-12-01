@@ -163,21 +163,24 @@ object EncryptedBackupManager {
                 if (allowedBooleans.contains(k)) { editor.putBoolean(k, obj.getBoolean(k)); restoredItems++ }
             }
         }
-        bundle.optJSONObject("ints")?.let { obj ->
-            obj.keys().forEach { k ->
-                if (k.startsWith("grp_epoch_GRP-")) {
-                    val ep = obj.optInt(k, 1).coerceAtLeast(1)
-                    editor.putInt(k, ep); restoredItems++
-                }
-            }
-        }
+        // F-01 & F-02: Never restore standalone unauthenticated grp_epoch; derive epoch atomically from verified signed roster bound to local group key & existing admin
         bundle.optJSONObject("grp_rosters")?.let { obj ->
-            obj.keys().forEach { gid ->
-                val rj = obj.optString(gid, "")
-                if (gid.startsWith("GRP-") && rj.length in 10..65536) {
+            obj.keys().forEach { rawGid ->
+                val gid = rawGid.trim().uppercase()
+                val rj = obj.optString(rawGid, "")
+                if (Regex("^GRP-[A-Z0-9]{8,32}$").matches(gid) && rj.length in 10..65536) {
                     val roster = GroupAdminManager.fromJson(rj)
-                    if (roster != null && roster.groupId.equals(gid, ignoreCase = true) && GroupAdminManager.verifyRoster(context, roster)) {
-                        if (GroupAdminManager.saveRoster(context, roster)) restoredItems++
+                    val localKey = HardwareKeystore.getGroupKey(context, gid)
+                    val existing = GroupAdminManager.loadRoster(context, gid)
+                    val expectedAdmin = existing?.adminId
+                    val epochValid = roster != null && roster.epoch in 1..1_000_000 && (existing == null || roster.epoch >= existing.epoch)
+                    if (roster != null && localKey != null && epochValid && roster.groupId.equals(gid, ignoreCase = true) &&
+                        GroupAdminManager.verifyRoster(context, roster, expectedAdminId = expectedAdmin, expectedKeyHashB64 = GroupAdminManager.sha256B64(localKey))
+                    ) {
+                        if (GroupAdminManager.saveRoster(context, roster)) {
+                            HardwareKeystore.rotateGroupKey(context, gid, localKey, roster.epoch)
+                            restoredItems++
+                        }
                     }
                 }
             }

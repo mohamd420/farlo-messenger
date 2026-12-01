@@ -122,7 +122,7 @@ object WifiDirectManager {
             ioExecutor.execute {
                 try {
                     serverSocket?.close()
-                    val srv = ServerSocket(PORT)
+                    val bindAddr = info.groupOwnerAddress ?: return@execute; val srv = ServerSocket(PORT, 1, bindAddr); srv.soTimeout = 15_000
                     serverSocket = srv
                     val sock = srv.accept(); sock.soTimeout = 30_000
                     attachSocket(sock)
