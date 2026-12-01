@@ -238,7 +238,7 @@ object BleManager {
             try {
                 while (socket.isConnected) {
                     val len = input.readInt()
-                    if (len <= 0 || len > 1_048_576) {
+                    if (len <= 0 || len > 524_288) {
                         throw IllegalStateException("Invalid frame length: $len")
                     }
                     val payload = ByteArray(len)

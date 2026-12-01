@@ -157,7 +157,7 @@ object WifiDirectManager {
             try {
                 while (sock.isConnected) {
                     val len = input.readInt()
-                    if (len <= 0 || len > 4_194_304) break
+                    if (len <= 0 || len > 524_288) break
                     val buf = ByteArray(len)
                     input.readFully(buf)
                     onFrameReceived?.invoke(buf)
