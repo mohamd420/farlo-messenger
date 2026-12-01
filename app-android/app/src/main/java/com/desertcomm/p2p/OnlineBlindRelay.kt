@@ -77,7 +77,11 @@ object OnlineBlindRelay {
     private val chunkBuffer = mutableMapOf<String, MutableMap<Int, String>>()
     private const val MAX_CHUNK_CHARS = 2800
     private val reconnectExecutor = Executors.newSingleThreadScheduledExecutor()
-    private val publishExecutor = Executors.newCachedThreadPool()
+    private val publishExecutor = java.util.concurrent.ThreadPoolExecutor(
+        2, 4, 30L, java.util.concurrent.TimeUnit.SECONDS,
+        java.util.concurrent.ArrayBlockingQueue(128),
+        java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy()
+    )
 
     private val nostrSockets = ConcurrentHashMap<String, WebSocket>()
     private val nostrConnected = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())

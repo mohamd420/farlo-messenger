@@ -173,6 +173,9 @@ class MainActivity : ComponentActivity() {
                     var pinErr by remember { mutableStateOf(false) }
                     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                         if (!isUnlocked) {
+                            var failedPinTries by remember { mutableIntStateOf(0) }
+                            var pinLockedUntilMs by remember { mutableLongStateOf(0L) }
+                            var lockoutNotice by remember { mutableStateOf("") }
                             Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary)
@@ -183,19 +186,38 @@ class MainActivity : ComponentActivity() {
                                             if (it.length <= 6 && it.all { ch -> ch.isDigit() }) {
                                                 pinTry = it
                                                 pinErr = false
+                                                lockoutNotice = ""
                                             }
                                         },
                                         label = { Text(tr.enterPin) },
+                                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                                         singleLine = true,
                                         isError = pinErr
                                     )
-                                    if (pinErr) Text(tr.wrongPin, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                                    if (lockoutNotice.isNotEmpty()) Text(lockoutNotice, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                                    else if (pinErr) Text(tr.wrongPin, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         Button(onClick = {
+                                            val nowMs = System.currentTimeMillis()
+                                            if (nowMs < pinLockedUntilMs) {
+                                                val waitSec = ((pinLockedUntilMs - nowMs + 999L) / 1000L).coerceAtLeast(1L)
+                                                lockoutNotice = SadaStrings.tr("محاولات خاطئة كثيرة — انتظر $waitSec ثانية", "Too many tries — wait ${waitSec}s")
+                                                pinTry = ""
+                                                return@Button
+                                            }
                                             if (HardwareKeystore.verifyAppLockPin(this@MainActivity, pinTry)) {
+                                                failedPinTries = 0
+                                                pinLockedUntilMs = 0L
+                                                lockoutNotice = ""
                                                 isDuressMode = false
                                                 appUnlockedState = true
                                             } else {
+                                                failedPinTries += 1
+                                                if (failedPinTries >= 5) {
+                                                    val delayMs = (1L shl ((failedPinTries - 5).coerceAtMost(5))) * 5_000L
+                                                    pinLockedUntilMs = nowMs + delayMs
+                                                    lockoutNotice = SadaStrings.tr("محاولات خاطئة كثيرة — انتظر ${delayMs / 1000L} ثانية", "Too many tries — wait ${delayMs / 1000L}s")
+                                                }
                                                 pinErr = true
                                                 pinTry = ""
                                             }
@@ -262,6 +284,12 @@ class MainActivity : ComponentActivity() {
         super.onPause()
         lastPausedMs = System.currentTimeMillis()
         ChatRepository.onUiVisibilityChanged(false)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        VoiceNoteManager.stopPlayback()
+        com.desertcomm.core.EncryptedMediaTransfer.wipeVolatileMediaCache(this)
     }
 }
 
@@ -359,6 +387,9 @@ fun ChatApp(
     var appLockEnabled by remember { mutableStateOf(HardwareKeystore.isAppLockEnabled(context)) }
     var showSetPinDialog by remember { mutableStateOf(false) }
     var newPinInput by remember { mutableStateOf("") }
+    var showDisablePinDialog by remember { mutableStateOf(false) }
+    var disablePinInput by remember { mutableStateOf("") }
+    var disablePinErr by remember { mutableStateOf(false) }
     var sendMode by remember { mutableStateOf(SendTransportMode.LOCAL_DIRECT) }
     var messageText by remember { mutableStateOf("") }
     var isRecording by remember { mutableStateOf(false) }
@@ -369,7 +400,7 @@ fun ChatApp(
 
     var showAddChatDialog by remember { mutableStateOf(false) }
     var showMyQrDialog by remember { mutableStateOf(false) }
-    var showGroupQrForId by remember { mutableStateOf<String?>(null) }
+
     var createGroupMode by remember { mutableStateOf(false) }
     var newGroupNameInput by remember { mutableStateOf("") }
     var showSettingsDialog by remember { mutableStateOf(false) }
@@ -691,9 +722,9 @@ fun ChatApp(
                                 newPinInput = ""
                                 showSetPinDialog = true
                             } else {
-                                HardwareKeystore.setAppLockPin(context, null)
-                                appLockEnabled = false
-                                BleManager.setStatus("تم إيقاف قفل التطبيق")
+                                disablePinInput = ""
+                                disablePinErr = false
+                                showDisablePinDialog = true
                             }
                         })
                     }
@@ -768,6 +799,7 @@ fun ChatApp(
                     value = newPinInput,
                     onValueChange = { if (it.length <= 6 && it.all { ch -> ch.isDigit() }) newPinInput = it },
                     label = { Text(SadaStrings.tr("أدخل 4 إلى 6 أرقام", "Enter 4 to 6 digits")) },
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                     singleLine = true
                 )
             },
@@ -782,6 +814,45 @@ fun ChatApp(
                 }) { Text(SadaStrings.tr("حفظ", "Save")) }
             },
             dismissButton = { TextButton(onClick = { showSetPinDialog = false }) { Text(SadaStrings.current().cancel) } }
+        )
+    }
+
+    if (showDisablePinDialog) {
+        AlertDialog(
+            onDismissRequest = { showDisablePinDialog = false },
+            title = { Text(SadaStrings.tr("تأكيد إيقاف قفل التطبيق", "Confirm Disable App Lock")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = disablePinInput,
+                        onValueChange = {
+                            if (it.length <= 6 && it.all { ch -> ch.isDigit() }) {
+                                disablePinInput = it
+                                disablePinErr = false
+                            }
+                        },
+                        label = { Text(SadaStrings.tr("أدخل الرمز الحالي", "Enter current PIN")) },
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        singleLine = true,
+                        isError = disablePinErr
+                    )
+                    if (disablePinErr) Text(SadaStrings.current().wrongPin, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    if (HardwareKeystore.verifyAppLockPin(context, disablePinInput)) {
+                        HardwareKeystore.setAppLockPin(context, null)
+                        appLockEnabled = false
+                        showDisablePinDialog = false
+                        BleManager.setStatus("تم إيقاف قفل التطبيق")
+                    } else {
+                        disablePinErr = true
+                        disablePinInput = ""
+                    }
+                }) { Text(SadaStrings.tr("تأكيد", "Confirm")) }
+            },
+            dismissButton = { TextButton(onClick = { showDisablePinDialog = false }) { Text(SadaStrings.current().cancel) } }
         )
     }
 
@@ -922,14 +993,10 @@ fun ChatApp(
                                 confirmButton = { TextButton(onClick = { showAddMemberPicker = false }) { Text(SadaStrings.current().close) } }
                             )
                         }
-                        OutlinedButton(onClick = { showChatInfoDialog = false; showGroupQrForId = infoChat }, modifier = Modifier.fillMaxWidth()) {
-                            Text(SadaStrings.tr("دعوة أعضاء (QR / صورة)", "Invite Members (QR / Image)"))
-                        }
                         if (amAdmin) OutlinedButton(onClick = {
                             showChatInfoDialog = false
                             val ep = ChatRepository.rotateGroupKey(context, infoChat)
                             BleManager.setStatus(SadaStrings.tr("تم تدوير مفتاح المجموعة إلى الحقبة #$ep", "Group key rotated to Epoch #$ep"))
-                            showGroupQrForId = infoChat
                         }, modifier = Modifier.fillMaxWidth()) {
                             Text(SadaStrings.tr("تدوير مفتاح المجموعة (Epoch)", "Rotate Group Key (Epoch)"))
                         }
@@ -1059,41 +1126,7 @@ fun ChatApp(
         )
     }
 
-    showGroupQrForId?.let { gid ->
-        val gCode = ChatRepository.getGroupInviteCode(context, gid)
-        val qrBmp = remember(gCode) { gCode?.let { QrHelper.generateQrBitmap(it, 600) } }
-        AlertDialog(
-            onDismissRequest = { showGroupQrForId = null },
-            title = { Text(SadaStrings.tr("دعوة أعضاء لمجموعة ${groups[gid] ?: gid}", "Invite to ${groups[gid] ?: gid}")) },
-            text = {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                    if (qrBmp != null) {
-                        Surface(color = Color.White, shape = RoundedCornerShape(16.dp), shadowElevation = 4.dp) {
-                            Image(bitmap = qrBmp.asImageBitmap(), contentDescription = "Group QR", modifier = Modifier.size(220.dp).padding(10.dp))
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Text(SadaStrings.tr("يمسح الأصدقاء هذا الرمز للانضمام للمجموعة المشفرة", "Friends scan this code to join the encrypted group"), style = MaterialTheme.typography.bodySmall)
-                }
-            },
-            confirmButton = {
-                if (gCode != null) {
-                    Button(onClick = {
-                        val cm = context.getSystemService(ClipboardManager::class.java)
-                        cm?.setPrimaryClip(ClipData.newPlainText("SadaGroup", gCode))
-                        BleManager.setStatus("تم نسخ كود دعوة المجموعة")
-                        showGroupQrForId = null
-                    }) { Text(SadaStrings.tr("نسخ الكود", "Copy Code")) }
-                    Spacer(Modifier.width(6.dp))
-                    OutlinedButton(onClick = {
-                        val ok = QrHelper.shareQrImage(context, groups[gid] ?: gid, gCode)
-                        if (!ok) android.widget.Toast.makeText(context, SadaStrings.tr("تعذّرت مشاركة صورة QR", "Share Group QR failed"), android.widget.Toast.LENGTH_SHORT).show()
-                    }) { Text(SadaStrings.tr("مشاركة كصورة", "Image")) }
-                }
-            },
-            dismissButton = { TextButton(onClick = { showGroupQrForId = null }) { Text(SadaStrings.current().close) } }
-        )
-    }
+
 
     if (showAddChatDialog) {
         AlertDialog(
@@ -1134,7 +1167,7 @@ fun ChatApp(
                         if (newGroupNameInput.isNotBlank()) {
                             val gid = ChatRepository.createGroup(context, newGroupNameInput)
                             if (gid.isNotBlank()) { activeChatId = gid } else { android.widget.Toast.makeText(context, SadaStrings.tr("المجموعات معلّقة مؤقتاً في v5.0.1 حتى تفعيل نظام المشرفين + OpenMLS في v5.1", "Groups are temporarily paused in v5.0.1 pending Admin-signed OpenMLS in v5.1"), android.widget.Toast.LENGTH_LONG).show() }
-                            if (gid.isNotBlank()) { showGroupQrForId = gid }
+
                             showAddChatDialog = false
                             newGroupNameInput = ""
                         }
@@ -1924,17 +1957,12 @@ fun ChatApp(
                             }
                             DropdownMenu(expanded = showChatMenu, onDismissRequest = { showChatMenu = false }) {
                                 if (currentChat.startsWith("GRP-")) {
-                                    DropdownMenuItem(
-                                        text = { Text(SadaStrings.tr("دعوة أعضاء عبر QR", "Invite via QR")) },
-                                        onClick = { showChatMenu = false; showGroupQrForId = currentChat }
-                                        )
                                         DropdownMenuItem(
                                             text = { Text(SadaStrings.tr("تدوير مفتاح المجموعة (Epoch)", "Rotate Group Key (Epoch)")) },
                                             onClick = {
                                                 showChatMenu = false
                                                 val ep = ChatRepository.rotateGroupKey(context, currentChat)
-                                                BleManager.setStatus(SadaStrings.tr("تم تدوير مفتاح المجموعة إلى الحقبة #$ep — شارك QR الجديد مع الأعضاء", "Group key rotated to Epoch #$ep — share new QR"))
-                                                showGroupQrForId = currentChat
+                                                BleManager.setStatus(SadaStrings.tr("تم تدوير مفتاح المجموعة إلى الحقبة #$ep", "Group key rotated to Epoch #$ep"))
                                             }
                                         )
                                         DropdownMenuItem(
@@ -2044,14 +2072,16 @@ fun ChatApp(
                                         when {
                                             msg.text.startsWith("IMG:") -> fullScreenImageB64 = msg.text.removePrefix("IMG:")
                                             msg.text.startsWith("LOC:") -> {
-                                                val coords = msg.text.removePrefix("LOC:")
-                                                val mapIntent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:$coords?q=$coords(Farlo)"))
-                                                runCatching { context.startActivity(mapIntent) }
-                                                    .onFailure {
-                                                        val cm = context.getSystemService(ClipboardManager::class.java)
-                                                        cm?.setPrimaryClip(ClipData.newPlainText("GPS", coords))
-                                                        BleManager.setStatus("تم نسخ الإحداثيات: $coords")
-                                                    }
+                                                val coords = msg.text.removePrefix("LOC:").trim()
+                                                if (Regex("""^-?\d{1,2}(\.\d{1,8})?,-?\d{1,3}(\.\d{1,8})?$""").matches(coords)) {
+                                                    val mapIntent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:$coords?q=$coords(Farlo)"))
+                                                    runCatching { context.startActivity(mapIntent) }
+                                                        .onFailure {
+                                                            val cm = context.getSystemService(ClipboardManager::class.java)
+                                                            cm?.setPrimaryClip(ClipData.newPlainText("GPS", coords))
+                                                            BleManager.setStatus("تم نسخ الإحداثيات: $coords")
+                                                        }
+                                                }
                                             }
                                     msg.text.startsWith("PTT:") -> {
                                                 VoiceNoteManager.togglePlayBase64(context, msg.uid, msg.text.removePrefix("PTT:"))
@@ -2301,7 +2331,7 @@ fun ChatApp(
                                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            reactions[msg.uid]?.let { reactEmoji ->
+                                            reactions["$currentChat|${msg.uid}"]?.let { reactEmoji ->
                                                 Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f)) {
                                                     Text(reactEmoji, modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp), style = MaterialTheme.typography.labelSmall)
                                                 }

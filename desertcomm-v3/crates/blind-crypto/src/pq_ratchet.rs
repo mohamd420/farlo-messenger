@@ -49,6 +49,7 @@ pub fn hybrid_pq_initiate(peer_ek_bytes: &[u8], my_x_priv: &[u8; 32], peer_x_pub
     let sk = StaticSecret::from(*my_x_priv);
     let pk = PublicKey::from(*peer_x_pub);
     let x_ss = sk.diffie_hellman(&pk);
+    if !x_ss.was_contributory() { return Err("non-contributory X25519 key"); }
 
     let mut combined = [0u8; 64];
     combined[..32].copy_from_slice(x_ss.as_bytes());
@@ -67,6 +68,7 @@ pub fn hybrid_pq_respond(my_dk_bytes: &[u8], ct_bytes: &[u8], my_x_priv: &[u8; 3
     let sk = StaticSecret::from(*my_x_priv);
     let pk = PublicKey::from(*peer_x_pub);
     let x_ss = sk.diffie_hellman(&pk);
+    if !x_ss.was_contributory() { return Err("non-contributory X25519 key"); }
 
     let mut combined = [0u8; 64];
     combined[..32].copy_from_slice(x_ss.as_bytes());
@@ -238,7 +240,7 @@ impl PqRatchetSession {
 
         let mut trial = self.clone();
         if Some(hdr_pub) != trial.peer_dh_pub {
-            trial.dh_ratchet_step(hdr_pub);
+            trial.dh_ratchet_step(hdr_pub)?;
         }
         if n < trial.nr { return Err("stale or replayed message number"); }
         if (n - trial.nr) as usize > MAX_JUMP { return Err("skip window exceeded"); }
@@ -269,23 +271,26 @@ impl PqRatchetSession {
         Ok(pt)
     }
 
-    fn dh_ratchet_step(&mut self, peer_pub: [u8; 32]) {
+    fn dh_ratchet_step(&mut self, peer_pub: [u8; 32]) -> Result<(), &'static str> {
         self.peer_dh_pub = Some(peer_pub);
         self.nr = 0;
         let sk_old = StaticSecret::from(self.dh_priv);
         let dh_recv = sk_old.diffie_hellman(&PublicKey::from(peer_pub));
+        if !dh_recv.was_contributory() { return Err("non-contributory peer DH key"); }
         let (rk1, rck) = kdf_rk(&self.root_key, dh_recv.as_bytes());
         self.recv_ck = Some(rck);
 
         let sk_new = StaticSecret::random_from_rng(OsRng);
         let pub_new = PublicKey::from(&sk_new);
         let dh_send = sk_new.diffie_hellman(&PublicKey::from(peer_pub));
+        if !dh_send.was_contributory() { return Err("non-contributory peer DH key"); }
         let (rk2, sck) = kdf_rk(&rk1, dh_send.as_bytes());
         self.root_key = rk2;
         self.dh_priv = sk_new.to_bytes();
         self.dh_pub = pub_new.to_bytes();
         self.send_ck = Some(sck);
         self.ns = 0;
+        Ok(())
     }
 }
 

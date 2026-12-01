@@ -123,10 +123,11 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_sealRaptorQ(
         Ok(b) => b,
         Err(e) => { throw(&mut env, &format!("plaintext error: {e}")); return std::ptr::null_mut(); }
     };
-    let mut k32 = [0u8; 32];
+    let key_bytes = zeroize::Zeroizing::new(key_bytes);
+    let mut k32 = zeroize::Zeroizing::new([0u8; 32]);
     k32.copy_from_slice(&key_bytes);
 
-    let cipher = XChaCha20Poly1305::new((&k32).into());
+    let cipher = XChaCha20Poly1305::new((&*k32).into());
     let mut nonce = [0u8; 24];
     OsRng.fill_bytes(&mut nonce);
     let ct = match cipher.encrypt(XNonce::from_slice(&nonce), pt_bytes.as_slice()) {
@@ -206,9 +207,10 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_openRaptorQ(
         throw(&mut env, "corrupt decrypted frame");
         return std::ptr::null_mut();
     }
-    let mut k32 = [0u8; 32];
+    let key_bytes = zeroize::Zeroizing::new(key_bytes);
+    let mut k32 = zeroize::Zeroizing::new([0u8; 32]);
     k32.copy_from_slice(&key_bytes);
-    let cipher = XChaCha20Poly1305::new((&k32).into());
+    let cipher = XChaCha20Poly1305::new((&*k32).into());
     let (nonce, ct) = framed.split_at(24);
     match cipher.decrypt(XNonce::from_slice(nonce), ct) {
         Ok(plain) => env.byte_array_from_slice(&plain).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut()),
@@ -342,9 +344,10 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_sealDtnBody(
         Ok(b) => b,
         Err(e) => { throw(&mut env, &format!("plaintext error: {e}")); return std::ptr::null_mut(); }
     };
-    let mut k32 = [0u8; 32];
+    let key_bytes = zeroize::Zeroizing::new(key_bytes);
+    let mut k32 = zeroize::Zeroizing::new([0u8; 32]);
     k32.copy_from_slice(&key_bytes);
-    let cipher = XChaCha20Poly1305::new((&k32).into());
+    let cipher = XChaCha20Poly1305::new((&*k32).into());
     let mut nonce = [0u8; 24];
     OsRng.fill_bytes(&mut nonce);
     let ct = match cipher.encrypt(XNonce::from_slice(&nonce), pt.as_slice()) {
@@ -372,9 +375,10 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_openDtnBody(
         Ok(b) if b.len() > 24 => b,
         _ => { throw(&mut env, "invalid ciphertext"); return std::ptr::null_mut(); }
     };
-    let mut k32 = [0u8; 32];
+    let key_bytes = zeroize::Zeroizing::new(key_bytes);
+    let mut k32 = zeroize::Zeroizing::new([0u8; 32]);
     k32.copy_from_slice(&key_bytes);
-    let cipher = XChaCha20Poly1305::new((&k32).into());
+    let cipher = XChaCha20Poly1305::new((&*k32).into());
     let (nonce, ct) = ct_all.split_at(24);
     match cipher.decrypt(XNonce::from_slice(nonce), ct) {
         Ok(plain) => env.byte_array_from_slice(&plain).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut()),
@@ -431,9 +435,9 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_sealToRecipient(
     let eph_pub = X25519Pub::from(&eph_sec);
     let shared = eph_sec.diffie_hellman(&rpub);
     if !shared.was_contributory() { throw(&mut env, "non-contributory recipient X25519 key"); return std::ptr::null_mut(); }
-    let sym_key = blake3::derive_key("desertcomm-sealed-box-v3.1", shared.as_bytes());
+    let sym_key = zeroize::Zeroizing::new(blake3::derive_key("desertcomm-sealed-box-v3.1", shared.as_bytes()));
 
-    let cipher = XChaCha20Poly1305::new((&sym_key).into());
+    let cipher = XChaCha20Poly1305::new((&*sym_key).into());
     let mut nonce = [0u8; 24];
     OsRng.fill_bytes(&mut nonce);
     let ct = match cipher.encrypt(XNonce::from_slice(&nonce), pt.as_slice()) {
@@ -463,18 +467,19 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_openFromSender(
         Ok(b) if b.len() > 56 => b,
         _ => { throw(&mut env, "invalid sealed box"); return std::ptr::null_mut(); }
     };
-    let mut priv_arr = [0u8; 32];
+    let priv_bytes = zeroize::Zeroizing::new(priv_bytes);
+    let mut priv_arr = zeroize::Zeroizing::new([0u8; 32]);
     priv_arr.copy_from_slice(&priv_bytes);
     let mut eph_arr = [0u8; 32];
     eph_arr.copy_from_slice(&raw[0..32]);
 
-    let sec = X25519Priv::from(priv_arr);
+    let sec = X25519Priv::from(*priv_arr);
     let eph_pub = X25519Pub::from(eph_arr);
     let shared = sec.diffie_hellman(&eph_pub);
     if !shared.was_contributory() { throw(&mut env, "non-contributory ephemeral X25519 key"); return std::ptr::null_mut(); }
-    let sym_key = blake3::derive_key("desertcomm-sealed-box-v3.1", shared.as_bytes());
+    let sym_key = zeroize::Zeroizing::new(blake3::derive_key("desertcomm-sealed-box-v3.1", shared.as_bytes()));
 
-    let cipher = XChaCha20Poly1305::new((&sym_key).into());
+    let cipher = XChaCha20Poly1305::new((&*sym_key).into());
     let nonce = &raw[32..56];
     let ct = &raw[56..];
     match cipher.decrypt(XNonce::from_slice(nonce), ct) {
@@ -651,8 +656,10 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_pqInitiateSession
     let pid: String = match env.get_string(&peer_id) { Ok(s) => s.into(), Err(_) => return std::ptr::null_mut() };
     let ek = match env.convert_byte_array(&peer_ek) { Ok(b) => b, Err(_) => return std::ptr::null_mut() };
     let (Some(mx), Some(px), Some(pr)) = (jni_bytes32(&env, &my_x_priv), jni_bytes32(&env, &peer_x_pub), jni_bytes32(&env, &peer_r_pub)) else { return std::ptr::null_mut(); };
+    let mx = zeroize::Zeroizing::new(mx);
     let Ok((ct, root)) = blind_crypto::pq_ratchet::hybrid_pq_initiate(&ek, &mx, &px) else { return std::ptr::null_mut(); };
-    if let Ok(mut map) = PQ_SESSIONS.lock() { map.insert(pid, blind_crypto::pq_ratchet::PqRatchetSession::init_sender(root, pr)); }
+    let root = zeroize::Zeroizing::new(root);
+    if let Ok(mut map) = PQ_SESSIONS.lock() { map.insert(pid, blind_crypto::pq_ratchet::PqRatchetSession::init_sender(*root, pr)); }
     env.byte_array_from_slice(&ct).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
 }
 
@@ -663,9 +670,13 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_pqAcceptSession(
 ) -> jni::sys::jboolean {
     let pid: String = match env.get_string(&peer_id) { Ok(s) => s.into(), Err(_) => return 0 };
     let (Ok(dk), Ok(ct)) = (env.convert_byte_array(&my_dk), env.convert_byte_array(&mlkem_ct)) else { return 0; };
+    let dk = zeroize::Zeroizing::new(dk);
     let (Some(mx), Some(px), Some(mr)) = (jni_bytes32(&env, &my_x_priv), jni_bytes32(&env, &peer_x_pub), jni_bytes32(&env, &my_r_priv)) else { return 0; };
+    let mx = zeroize::Zeroizing::new(mx);
+    let mr = zeroize::Zeroizing::new(mr);
     let Ok(root) = blind_crypto::pq_ratchet::hybrid_pq_respond(&dk, &ct, &mx, &px) else { return 0; };
-    if let Ok(mut map) = PQ_SESSIONS.lock() { map.insert(pid, blind_crypto::pq_ratchet::PqRatchetSession::init_receiver(root, mr)); return 1; }
+    let root = zeroize::Zeroizing::new(root);
+    if let Ok(mut map) = PQ_SESSIONS.lock() { map.insert(pid, blind_crypto::pq_ratchet::PqRatchetSession::init_receiver(*root, *mr)); return 1; }
     0
 }
 
@@ -760,7 +771,7 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_deriveIdV5(
     let id_str = format!("DC-{}", farlo_hex(&hash[..16]).to_uppercase());
     env.new_string(&id_str).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
 }
-static BLE_EPHEMERAL_PRIV: std::sync::Mutex<Option<[u8; 32]>> = std::sync::Mutex::new(None);
+static BLE_EPHEMERAL_PRIV: std::sync::Mutex<Option<zeroize::Zeroizing<[u8; 32]>>> = std::sync::Mutex::new(None);
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_bleGenerateSessionKey(
@@ -771,7 +782,7 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_bleGenerateSessio
     let sk = StaticSecret::random_from_rng(rand::rngs::OsRng);
     let pk = PublicKey::from(&sk);
     if let Ok(mut g) = BLE_EPHEMERAL_PRIV.lock() {
-        *g = Some(sk.to_bytes());
+        *g = Some(zeroize::Zeroizing::new(sk.to_bytes()));
     }
     env.byte_array_from_slice(pk.as_bytes()).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
 }
@@ -787,15 +798,15 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_bleComputeSharedK
     let Ok(pub_bytes) = env.convert_byte_array(&peer_pub) else { return std::ptr::null_mut(); };
     if pub_bytes.len() != 32 { return std::ptr::null_mut(); }
     let mut priv_opt = BLE_EPHEMERAL_PRIV.lock().ok().and_then(|mut g| g.take());
-    let Some(mut priv_bytes) = priv_opt.take() else { return std::ptr::null_mut(); };
+    let Some(priv_bytes) = priv_opt.take() else { return std::ptr::null_mut(); };
     let mut p_arr = [0u8; 32];
     p_arr.copy_from_slice(&pub_bytes);
-    let sk = StaticSecret::from(priv_bytes);
+    let sk = StaticSecret::from(*priv_bytes);
     let dh = sk.diffie_hellman(&PublicKey::from(p_arr));
-    priv_bytes.zeroize();
+    drop(priv_bytes);
     if !dh.was_contributory() { return std::ptr::null_mut(); }
-    let link_key = blake3::derive_key("farlo-v5-ble-link-key", dh.as_bytes());
-    env.byte_array_from_slice(&link_key).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
+    let link_key = zeroize::Zeroizing::new(blake3::derive_key("farlo-v5-ble-link-key", dh.as_bytes()));
+    env.byte_array_from_slice(&*link_key).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
 }
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_pqRatchetDecryptAny(

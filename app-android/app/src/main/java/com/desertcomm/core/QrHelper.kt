@@ -65,7 +65,8 @@ object QrHelper {
 
     fun shareQrImage(context: Context, idText: String, content: String): Boolean = runCatching {
         val bmp = generateShareableQrCard(idText, content) ?: return false
-        val file = File(context.cacheDir, "farlo_qr_card.png")
+        val shareDir = File(context.cacheDir, "share").apply { mkdirs() }
+        val file = File(shareDir, "farlo_qr_card.png")
         FileOutputStream(file).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
         bmp.recycle()
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)

@@ -164,10 +164,15 @@ impl GroupSenderChain {
 
         let aad = build_aad(group_id, epoch, counter, &stag);
 
-        if let Some(mut mk) = self.skipped.remove(&counter) {
+        if let Some(mut mk) = self.skipped.get(&counter).copied() {
             let cipher = ChaCha20Poly1305::new((&mk).into());
             let res = cipher.decrypt(Nonce::from_slice(&nonce_bytes), Payload { msg: ct, aad: &aad });
             mk.zeroize();
+            if res.is_ok() {
+                if let Some(mut old) = self.skipped.remove(&counter) {
+                    old.zeroize();
+                }
+            }
             return res.map_err(|_| GroupRatchetError::CryptoFailed);
         }
 

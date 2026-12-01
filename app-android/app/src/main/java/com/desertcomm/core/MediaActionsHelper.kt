@@ -36,6 +36,10 @@ object MediaActionsHelper {
     }
 
     fun openFileNatively(context: Context, file: File) {
+        if (file.name.lowercase(Locale.US).endsWith(".apk")) {
+            Toast.makeText(context, "التثبيت المباشر لملفات APK معطّل لأسباب أمنية — احفظ الملف في التنزيلات أولاً", Toast.LENGTH_LONG).show()
+            return
+        }
         runCatching {
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
             val mime = guessMimeType(file.name)

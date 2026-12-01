@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <files-path name="sada_media" path="sada_media/" />
-    <cache-path name="sada_cache" path="." />
+    <cache-path name="farlo_tmp" path="farlo_tmp/" />
+    <cache-path name="farlo_share" path="share/" />
 </paths>

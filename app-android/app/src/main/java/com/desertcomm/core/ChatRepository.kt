@@ -107,6 +107,8 @@ object ChatRepository {
         return ephPub + xPub + sigBlock // 32 + 32 + 96 = 160 bytes
     }
 
+    @Volatile private var lastVerifiedBlePeerId: String? = null
+
     private fun verifyBleHandshake(ctx: Context, raw: ByteArray, expectedPeerEph: ByteArray? = null): ByteArray? {
         if (raw.size != 160) return null
         val ephPub = raw.copyOfRange(0, 32)
@@ -127,6 +129,7 @@ object ChatRepository {
             val pinnedEd = runCatching { Base64.decode(pinnedEdB64, Base64.NO_WRAP) }.getOrNull()
             if (pinnedEd == null || !pinnedEd.contentEquals(peerEdPub)) return null
         }
+        lastVerifiedBlePeerId = derivedId
         return ephPub
     }
 
@@ -199,9 +202,10 @@ object ChatRepository {
 
     fun sendReaction(appContext: Context, chatId: String, targetUid: String, emoji: String, sendMode: SendTransportMode) {
         val updated = _reactions.value.toMutableMap()
-        updated[targetUid] = emoji
+        if (updated.size >= 500) updated.keys.firstOrNull()?.let { updated.remove(it) }
+        updated["$chatId|$targetUid"] = emoji.take(8)
         _reactions.value = updated
-        sendMessage(appContext, chatId, "REACT|$targetUid|$emoji", sendMode)
+        sendMessage(appContext, chatId, "REACT|$targetUid|${emoji.take(8)}", sendMode)
     }
 
     private fun scheduleDeliveryRetry(chatId: String, msgUid: String, destTag: String, dtnEnvelope: String) {
@@ -449,7 +453,9 @@ object ChatRepository {
                     synchronized(pendingMessages) { pendingMessages.clear() }; sessionKey = shared
                     BleManager.markSecureConnected()
                     Thread.sleep(250)
-                    flushDtnOverBle(appContext, shared)
+                    if (lastVerifiedBlePeerId?.let { vid -> _savedPeers.value.any { it.equals(vid, ignoreCase = true) } } == true) {
+                        flushDtnOverBle(appContext, shared)
+                    }
                 } else {
                     BleManager.setStatus("3/4: استلم العميل الرد، جاري حساب المفتاح...")
                     val shared = NativeBridge.safeComputeSharedKey(peerPubKey).getOrElse { err ->
@@ -459,7 +465,9 @@ object ChatRepository {
                     synchronized(pendingMessages) { pendingMessages.clear() }; sessionKey = shared
                     BleManager.markSecureConnected()
                     Thread.sleep(250)
-                    flushDtnOverBle(appContext, shared)
+                    if (lastVerifiedBlePeerId?.let { vid -> _savedPeers.value.any { it.equals(vid, ignoreCase = true) } } == true) {
+                        flushDtnOverBle(appContext, shared)
+                    }
                 }
             }
         }
@@ -815,6 +823,9 @@ object ChatRepository {
                                     return
                                 }
                                 if (body.startsWith("WEBRTC_OFFER|") || body.startsWith("WEBRTC_ANSWER|") || body.startsWith("WEBRTC_ICE|") || body.startsWith("WEBRTC_END|")) {
+                        if (body.startsWith("WEBRTC_OFFER|") && _savedPeers.value.none { it.equals(sender, ignoreCase = true) }) {
+                            return
+                        }
                         val callerName = _nicknames.value[sender] ?: sender
                         mainHandler.post { com.desertcomm.p2p.SadaCallManager.onIncomingSignal(appContext, sender, callerName, body) }
                         return
@@ -829,7 +840,8 @@ object ChatRepository {
                         val rp = body.split("|", limit = 3)
                         if (rp.size == 3) {
                             val updated = _reactions.value.toMutableMap()
-                            updated[rp[1]] = rp[2]
+                            if (updated.size >= 500) updated.keys.firstOrNull()?.let { updated.remove(it) }
+                            updated["$sender|${rp[1]}"] = rp[2].take(8)
                             _reactions.value = updated
                         }
                         return
@@ -837,7 +849,8 @@ object ChatRepository {
                     if (body.startsWith("HDIMG|") || body.startsWith("HDVOICE|")) {
                         val mp = body.split("|")
                         val declBytes = mp.getOrNull(2)?.toLongOrNull() ?: Long.MAX_VALUE
-                        if (mp.size >= 5 && declBytes in 1..(8L * 1024L * 1024L) && mediaExecutor.activeCount < 2 && mediaExecutor.queue.size < 4) {
+                        val isSaved = _savedPeers.value.any { it.equals(sender, ignoreCase = true) }
+                        if (isSaved && mp.size >= 5 && declBytes in 1..(8L * 1024L * 1024L) && mediaExecutor.activeCount < 2 && mediaExecutor.queue.size < 4) {
                             downloadMediaForMessage(appContext, signedMsgUid, mp[1], mp[3], mp[4], maxBytes = 8L * 1024L * 1024L) {}
                         }
                     }
@@ -1634,11 +1647,6 @@ object ChatRepository {
         return null
     }
 
-    fun getGroupInviteCode(context: Context, groupId: String): String? {
-        val key = HardwareKeystore.getGroupKey(context, groupId) ?: return null
-        val name = _groups.value[groupId.uppercase()] ?: _nicknames.value[groupId.uppercase()] ?: groupId
-        val b64Name = "b64:" + Base64.encodeToString(name.toByteArray(Charsets.UTF_8), Base64.NO_WRAP); return "GRP|${groupId.uppercase()}|$b64Name|${Base64.encodeToString(key, Base64.NO_WRAP)}|${HardwareKeystore.getGroupEpoch(context, groupId)}"
-    }
 
     fun markChatRead(context: Context, chatId: String) {
         currentOpenChatId = chatId
@@ -1965,9 +1973,11 @@ object ChatRepository {
         } else {
             Notification.Builder(context)
         }
+        val locked = HardwareKeystore.isAppLockEnabled(context)
         val notif = builder
-            .setContentTitle(title)
-            .setContentText(body)
+            .setContentTitle(if (locked) "فارلو • Farlo" else title)
+            .setContentText(if (locked) "رسالة جديدة مشفّرة" else body)
+            .setVisibility(if (locked) Notification.VISIBILITY_PRIVATE else Notification.VISIBILITY_PUBLIC)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
             .setAutoCancel(true)
             .setNumber((_unreadCounts.value.count { it.value > 0 }).coerceAtLeast(1))

@@ -152,17 +152,19 @@ object SadaCallManager {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val ch = NotificationChannel(CALL_NOTIF_CHANNEL, "مكالمات فارلو الواردة", NotificationManager.IMPORTANCE_HIGH).apply {
                     description = "إشعارات المكالمات الصوتية المشفّرة"
-                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    lockscreenVisibility = Notification.VISIBILITY_PRIVATE
                 }
                 nm.createNotificationChannel(ch)
             }
+            val locked = com.desertcomm.security.HardwareKeystore.isAppLockEnabled(appContext)
             val openIntent = Intent(appContext, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
             }
             val pi = PendingIntent.getActivity(appContext, 4402, openIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(appContext, CALL_NOTIF_CHANNEL) else Notification.Builder(appContext)
             val notif = b.setContentTitle("مكالمة مشفّرة واردة • فارلو")
-                .setContentText("$callerName يتصل بك الآن")
+                .setContentText(if (locked) "مكالمة واردة" else "$callerName يتصل بك الآن")
+                .setVisibility(if (locked) Notification.VISIBILITY_PRIVATE else Notification.VISIBILITY_PUBLIC)
                 .setSmallIcon(android.R.drawable.sym_call_incoming)
                 .setCategory(Notification.CATEGORY_CALL)
                 .setFullScreenIntent(pi, true)
@@ -345,7 +347,7 @@ object SadaCallManager {
                 val p = body.split("|", limit = 4)
                 if (p.size < 4) return
                 val cid = p[1]
-                if (_state.value.phase != CallPhase.OUTGOING || _state.value.callId != cid) return
+                if (_state.value.phase != CallPhase.OUTGOING || _state.value.callId != cid || !_state.value.peerId.equals(senderId, ignoreCase = true)) return
                 val sdp = runCatching { ungzipB64(p[3]) }.getOrNull() ?: return
                 mainHandler.post { _state.value = _state.value.copy(statusText = "تم استلام SDP بنجاح") }
                 stopRingTone()
@@ -370,7 +372,7 @@ object SadaCallManager {
                 val p = body.split("|", limit = 5)
                 if (p.size < 5) return
                 val cid = p[1]
-                if (_state.value.callId != cid) return
+                if (_state.value.callId != cid || !_state.value.peerId.equals(senderId, ignoreCase = true)) return
                 val sdpMid = p[2]
                 val idx = p[3].toIntOrNull() ?: 0
                 val candSdp = runCatching { String(Base64.decode(p[4], Base64.NO_WRAP), Charsets.UTF_8) }.getOrNull() ?: return
@@ -385,9 +387,9 @@ object SadaCallManager {
             }
             body.startsWith("WEBRTC_END|") -> {
                 val cid = body.split("|").getOrNull(1)?.trim().orEmpty()
-                markCallEnded(cid)
                 val cur = _state.value
-                if (cur.phase != CallPhase.IDLE && (cur.callId == cid || cur.peerId.equals(senderId, ignoreCase = true))) {
+                if (cur.phase != CallPhase.IDLE && cur.peerId.equals(senderId, ignoreCase = true) && (cur.callId == cid || cid.isEmpty())) {
+                    markCallEnded(cid.ifEmpty { cur.callId })
                     cleanupCall(appCtx)
                 }
             }

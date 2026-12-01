@@ -138,14 +138,8 @@ object NostrCrypto {
     }
 
     fun buildSignedEventJson(pTagHex: String, content: String, kind: Int = 1059): String {
-        val createdAt = System.currentTimeMillis() / 1000L; com.desertcomm.core.NativeBridgeV3.buildNostrEventK256(pTagHex, content, createdAt, kind)?.let { return it }
-        val pk = pubKeyHex
-        val escTag = jsonEscape(pTagHex)
-        val escContent = jsonEscape(content)
-        val canonical = "[0,\"$pk\",$createdAt,$kind,[[\"p\",$escTag]],$escContent]"
-        val idBytes = sha256(canonical.toByteArray(Charsets.UTF_8))
-        val idHex = idBytes.toHex()
-        val sigHex = signSchnorr(idBytes)
-        return "[\"EVENT\",{\"id\":\"$idHex\",\"pubkey\":\"$pk\",\"created_at\":$createdAt,\"kind\":$kind,\"tags\":[[\"p\",$escTag]],\"content\":$escContent,\"sig\":\"$sigHex\"}]"
+        val createdAt = System.currentTimeMillis() / 1000L
+        return com.desertcomm.core.NativeBridgeV3.buildNostrEventK256(pTagHex, content, createdAt, kind)
+            ?: error("Native secp256k1 Nostr signing unavailable")
     }
 }

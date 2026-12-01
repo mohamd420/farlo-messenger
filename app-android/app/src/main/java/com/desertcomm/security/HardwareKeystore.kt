@@ -56,11 +56,13 @@ object HardwareKeystore {
         val hwKey = getOrCreateHardwareKey()
 
         if (encB64 != null && ivB64 != null) {
-            runCatching {
+            return runCatching {
                 val cipher = Cipher.getInstance("AES/GCM/NoPadding")
                 cipher.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, Base64.decode(ivB64, Base64.NO_WRAP)))
                 cipher.doFinal(Base64.decode(encB64, Base64.NO_WRAP))
-            }.getOrNull()?.let { return it }
+            }.getOrElse { err ->
+                throw IllegalStateException("Keystore DTN key decrypt failed; refusing to overwrite existing key", err)
+            }
         }
 
         val rawKey = ByteArray(32).also { SecureRandom().nextBytes(it) }
@@ -184,11 +186,6 @@ object HardwareKeystore {
         return raw.mapNotNull { runCatching { Base64.decode(it, Base64.NO_WRAP) }.getOrNull() }
     }
 
-    fun getNetworkE2eeKey(context: Context): ByteArray {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val pass = prefs.getString("network_e2ee_passphrase", "DesertComm-v3.1-Default-E2EE")!!
-        return MessageDigest.getInstance("SHA-256").digest(pass.toByteArray(Charsets.UTF_8))
-    }
 
     fun saveEncryptedHistory(context: Context, serialized: String) {
         runCatching {
@@ -226,13 +223,15 @@ object HardwareKeystore {
         val hwKey = getOrCreateHardwareKey()
 
         if (encPrivB64 != null && ivB64 != null && pubB64 != null) {
-            runCatching {
+            return runCatching {
                 val cipher = Cipher.getInstance("AES/GCM/NoPadding")
                 cipher.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, Base64.decode(ivB64, Base64.NO_WRAP)))
                 val priv = cipher.doFinal(Base64.decode(encPrivB64, Base64.NO_WRAP))
                 val pub = Base64.decode(pubB64, Base64.NO_WRAP)
                 priv to pub
-            }.getOrNull()?.let { return it }
+            }.getOrElse { err ->
+                throw IllegalStateException("Keystore static identity decrypt failed; refusing to overwrite existing key", err)
+            }
         }
 
         val (priv, pub) = keygen()

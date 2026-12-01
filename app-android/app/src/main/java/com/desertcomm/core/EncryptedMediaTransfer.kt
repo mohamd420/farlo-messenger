@@ -22,7 +22,23 @@ import java.util.concurrent.TimeUnit
 data class UploadedMediaResult(val downloadUrl: String, val keyB64: String, val fileName: String, val sizeBytes: Long)
 
 object EncryptedMediaTransfer {
+    private val safeDns = object : okhttp3.Dns {
+        override fun lookup(hostname: String): List<java.net.InetAddress> {
+            val addrs = okhttp3.Dns.SYSTEM.lookup(hostname)
+            if (addrs.any {
+                it.isLoopbackAddress || it.isSiteLocalAddress || it.isLinkLocalAddress ||
+                it.isAnyLocalAddress || it.isMulticastAddress ||
+                (it.address.size == 4 && (it.address[0].toInt() and 0xFF) == 100 && (it.address[1].toInt() and 0xC0) == 64) ||
+                (it.address.size == 16 && ((it.address[0].toInt() and 0xFE) == 0xFC))
+            }) {
+                throw java.net.UnknownHostException("Blocked non-public IP for $hostname")
+            }
+            return addrs
+        }
+    }
+
     private val directClient = OkHttpClient.Builder()
+        .dns(safeDns)
         .followRedirects(false)
         .followSslRedirects(false)
         .connectTimeout(8, TimeUnit.SECONDS)
@@ -51,7 +67,11 @@ object EncryptedMediaTransfer {
 
     fun wipeVolatileMediaCache(context: Context) {
         runCatching { File(context.cacheDir, "farlo_tmp").deleteRecursively() }
-
+        runCatching { File(context.cacheDir, "share").deleteRecursively() }
+        runCatching {
+            context.cacheDir.listFiles { f -> f.name.startsWith("sada_play_") && f.name.endsWith(".audio") }
+                ?.forEach { runCatching { it.delete() } }
+        }
     }
 
     fun stableCacheFile(context: Context, keyB64: String, fileName: String): File {
