@@ -332,7 +332,8 @@ object ChatRepository {
             return true
         }
     }
-    private val relayedDtnIds = LinkedHashSet<String>()
+    private val relayedDtnIds = LinkedHashMap<String, Long>(256, 0.75f, true)
+    private fun markRelayedDtn(uid: String): Boolean = synchronized(relayedDtnIds) { val now = System.currentTimeMillis(); val prev = relayedDtnIds[uid]; if (prev != null && now - prev < 21_600_000L) false else { if (relayedDtnIds.size >= 2000) { val it = relayedDtnIds.entries.iterator(); if (it.hasNext()) { it.next(); it.remove() } }; relayedDtnIds[uid] = now; true } }
     private val sentToPeerBundles = mutableMapOf<String, MutableMap<String, Long>>()
     private const val MAX_MESH_HOPS = 6
 
@@ -550,7 +551,7 @@ object ChatRepository {
             val parts = rawText.split("|", limit = 5)
             if (parts.size == 5) {
                 val bundleUid = parts[1]
-                val destTag = parts[2]
+                if (rawText.length > 262_144) return; if (bundleUid.length !in 6..64 || !bundleUid.all { it.isLetterOrDigit() || it == '-' || it == '_' || it == '.' }) return; val destTag = parts[2]; if (destTag != "*" && (destTag.length !in 12..64 || !destTag.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' })) return
                 val hops = parts[3].toIntOrNull() ?: return; if (hops < 0 || hops > MAX_MESH_HOPS) return
                 val rawBody = parts[4]
                 val myTag = blindDestTag(localId)
@@ -652,7 +653,7 @@ object ChatRepository {
                         }
                     }
                     // استمرار تمرير رسالة المجموعة لباقي الأعضاء
-                    if (hops < MAX_MESH_HOPS && relayedDtnIds.add(bundleUid)) {
+                    if (hops < MAX_MESH_HOPS && markRelayedDtn(bundleUid)) {
                         val nextEnvelope = "DTN|$bundleUid|$destTag|${hops + 1}|$rawBody"
                         WispLanMesh.broadcastDtnEnvelope(nextEnvelope)
                     if (_onlineEnabled.value) OnlineBlindRelay.publishEnvelope(destTag, nextEnvelope)
@@ -838,7 +839,7 @@ object ChatRepository {
                                     if (kp.size >= 2) {
                                         val gid = kp[1].trim().uppercase()
                                         val existing = GroupAdminManager.loadRoster(appContext, gid)
-                                        val kickEp = kp.getOrNull(3)?.toIntOrNull() ?: 0; if (existing != null && existing.adminId.equals(sender, ignoreCase = true) && (kickEp == 0 || kickEp >= existing.epoch)) {
+                                        val kickEp = kp.getOrNull(3)?.toIntOrNull() ?: 0; if (existing != null && existing.adminId.equals(sender, ignoreCase = true) && (kickEp >= existing.epoch)) {
                                             appendMessage(gid, ChatMessage("🚫 " + com.desertcomm.ui.SadaStrings.tr("تمت إزالتك من المجموعة من قبل المشرف", "You were removed from this group by the admin"), isMe = false, timeText = nowTime(), uid = signedMsgUid))
                                             GroupAdminManager.removeRoster(appContext, gid)
                                             _groups.value = HardwareKeystore.removeGroup(appContext, gid)
@@ -1035,7 +1036,7 @@ object ChatRepository {
                             }
                         }
                     }
-                } else if (hops < MAX_MESH_HOPS && relayedDtnIds.add(bundleUid)) {
+                } else if (hops < MAX_MESH_HOPS && markRelayedDtn(bundleUid)) {
                     // وسيط أعمى وصامت 100%: لا يعلم المرسل ولا المستلم ولا النص ولا يظهر أي شيء على شاشته
                     val nextEnvelope = "DTN|$bundleUid|$destTag|${hops + 1}|$rawBody"
                     WispLanMesh.broadcastDtnEnvelope(nextEnvelope)
@@ -1256,7 +1257,7 @@ object ChatRepository {
 
             when (sendMode) {
                 SendTransportMode.LOCAL_DIRECT -> {
-                    relayedDtnIds.add(msgUid)
+                    markRelayedDtn(msgUid)
                     fun enqueueAndTriggerBle() {
                         val payload = dtnEnvelope.toByteArray(Charsets.UTF_8)
                         NativeBridgeV3.dtnEnqueueBundle(payload, System.currentTimeMillis(), 86_400_000L)

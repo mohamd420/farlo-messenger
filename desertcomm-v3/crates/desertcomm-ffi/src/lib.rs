@@ -793,6 +793,7 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_bleComputeSharedK
     let sk = StaticSecret::from(priv_bytes);
     let dh = sk.diffie_hellman(&PublicKey::from(p_arr));
     priv_bytes.zeroize();
+    if !dh.was_contributory() { return std::ptr::null_mut(); }
     let link_key = blake3::derive_key("farlo-v5-ble-link-key", dh.as_bytes());
     env.byte_array_from_slice(&link_key).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
 }

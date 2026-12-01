@@ -79,7 +79,9 @@ object SadaCallManager {
 
     private val callExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val endedCallIds = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+    private val endedCallIds = LinkedHashSet<String>()
+    private fun markCallEnded(cid: String) { if (cid.isEmpty() || cid.length > 64) return; synchronized(endedCallIds) { if (endedCallIds.size >= 256) { val it = endedCallIds.iterator(); if (it.hasNext()) { it.next(); it.remove() } }; endedCallIds.add(cid) } }
+    private fun isCallEnded(cid: String): Boolean = synchronized(endedCallIds) { isCallEnded(cid) }
     private val pendingRemoteIce = Collections.synchronizedList(mutableListOf<IceCandidate>())
 
     private var factory: PeerConnectionFactory? = null
@@ -328,7 +330,7 @@ object SadaCallManager {
                 if (p.size < 4) return
                 val cid = p[1]
                 val ts = p[2].toLongOrNull() ?: 0L
-                if (kotlin.math.abs(nowSec - ts) > 45L || endedCallIds.contains(cid)) return
+                if (kotlin.math.abs(nowSec - ts) > 45L || isCallEnded(cid)) return
                 if (_state.value.phase != CallPhase.IDLE) return
                 val sdp = runCatching { ungzipB64(p[3]) }.getOrNull() ?: return
                 mainHandler.post { _state.value = _state.value.copy(statusText = "تم استلام SDP بنجاح") }
@@ -377,13 +379,13 @@ object SadaCallManager {
                     if (remoteDescSet && peerConnection != null) {
                         runCatching { peerConnection?.addIceCandidate(ice) }
                     } else {
-                        pendingRemoteIce.add(ice)
+                        synchronized(pendingRemoteIce) { if (_state.value.phase != CallPhase.IDLE && pendingRemoteIce.size < 64) pendingRemoteIce.add(ice) }
                     }
                 }
             }
             body.startsWith("WEBRTC_END|") -> {
                 val cid = body.split("|").getOrNull(1)?.trim().orEmpty()
-                if (cid.isNotEmpty()) endedCallIds.add(cid)
+                markCallEnded(cid)
                 val cur = _state.value
                 if (cur.phase != CallPhase.IDLE && (cur.callId == cid || cur.peerId.equals(senderId, ignoreCase = true))) {
                     cleanupCall(appCtx)
@@ -447,7 +449,7 @@ object SadaCallManager {
     fun endCall(context: Context, sendMode: SendTransportMode) {
         val st = _state.value
         val appCtx = context.applicationContext
-        if (st.callId.isNotEmpty()) endedCallIds.add(st.callId)
+        markCallEnded(st.callId)
         if (st.phase != CallPhase.IDLE && st.peerId.isNotEmpty()) {
             val nowSec = System.currentTimeMillis() / 1000L
             ChatRepository.sendMessage(appCtx, st.peerId, "WEBRTC_END|${st.callId}|$nowSec", sendMode)
@@ -481,7 +483,7 @@ object SadaCallManager {
         remoteDescSet = false
         pendingRemoteIce.clear()
         val curId = _state.value.callId
-        if (curId.isNotEmpty()) endedCallIds.add(curId)
+        markCallEnded(curId)
         _state.value = CallUiState()
         callExecutor.execute {
             runCatching { localAudioTrack?.setEnabled(false) }

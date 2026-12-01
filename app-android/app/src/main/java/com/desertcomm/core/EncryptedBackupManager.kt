@@ -64,6 +64,9 @@ object EncryptedBackupManager {
         val rosterMap = JSONObject()
         GroupAdminManager.exportAllRostersJson(context).forEach { (gid, rj) -> rosterMap.put(gid, rj) }
         bundle.put("grp_rosters", rosterMap)
+        val edPinsMap = JSONObject()
+        context.getSharedPreferences("farlo_ed_pins", Context.MODE_PRIVATE).all.forEach { (ek, ev) -> if (ek.startsWith("DC-") && ev is String) edPinsMap.put(ek, ev) }
+        bundle.put("ed_pins", edPinsMap)
 
         val history = HardwareKeystore.loadEncryptedHistory(context)
         if (history != null) {
@@ -133,8 +136,12 @@ object EncryptedBackupManager {
                     k.startsWith("pub_DC-") -> {
                         val idPart = k.removePrefix("pub_")
                         val pkBytes = runCatching { Base64.decode(v, Base64.NO_WRAP) }.getOrNull()
-                        if (Regex("^DC-[0-9A-F]{32}$").matches(idPart) && pkBytes != null && pkBytes.size == 32 && prefsNow.getString(k, null) == null) {
-                            editor.putString(k, v); restoredItems++
+                        val edB64 = bundle.optJSONObject("ed_pins")?.optString(idPart, "") ?: ""
+                        val edBytes = runCatching { Base64.decode(edB64, Base64.NO_WRAP) }.getOrNull()
+                        val derived = if (pkBytes != null && pkBytes.size == 32 && edBytes != null && edBytes.size == 32) HardwareKeystore.deriveIdV5(edBytes, pkBytes) else null
+                        if (Regex("^DC-[0-9A-F]{32}$").matches(idPart) && derived != null && derived.equals(idPart, ignoreCase = true) && prefsNow.getString(k, null) == null) {
+                            HardwareKeystore.savePeerKeysV5(context, idPart, pkBytes!!, edBytes!!)
+                            restoredItems++
                         }
                     }
                     k.startsWith("grp_key_GRP-") -> {

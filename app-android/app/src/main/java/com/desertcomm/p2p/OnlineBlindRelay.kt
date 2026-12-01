@@ -283,6 +283,20 @@ object OnlineBlindRelay {
                             if (evId.length != 64 || evPub.length != 64 || evSig.length != 128 || evCreated <= 0L) return
                             val content = ev.optString("content", "")
                             if (content.isEmpty() || content.length > 200_000) return
+                            val nowSecEv = System.currentTimeMillis() / 1000L
+                            if (evCreated < nowSecEv - 86_400L || evCreated > nowSecEv + 600L) return
+                            val tagsArr = ev.optJSONArray("tags") ?: return
+                            if (tagsArr.length() == 0 || tagsArr.length() > 16) return
+                            val myTopicHashes = subscribedTopics.map { NostrCrypto.sha256Hex(it) }.toSet()
+                            var matchedTarget = false
+                            for (ti in 0 until tagsArr.length()) {
+                                val tItem = tagsArr.optJSONArray(ti) ?: continue
+                                if (tItem.length() >= 2 && tItem.optString(0) == "p" && myTopicHashes.contains(tItem.optString(1).lowercase())) {
+                                    matchedTarget = true
+                                    break
+                                }
+                            }
+                            if (!matchedTarget) return
                             if (!com.desertcomm.core.NativeBridgeV3.verifyNostrEventK256(evId, evPub, evCreated, 1059, evTags, content, evSig)) return
                             lastEventSeenSec = System.currentTimeMillis() / 1000L; deliverPayload(content)
                         } else if (arr.length() >= 3 && kindTag == "OK") {

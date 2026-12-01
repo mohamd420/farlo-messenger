@@ -124,7 +124,7 @@ object WifiDirectManager {
                     serverSocket?.close()
                     val srv = ServerSocket(PORT)
                     serverSocket = srv
-                    val sock = srv.accept()
+                    val sock = srv.accept(); sock.soTimeout = 30_000
                     attachSocket(sock)
                 } catch (e: Exception) {
                     Log.e(TAG, "WFD server error: ${e.message}")
