@@ -2223,14 +2223,19 @@ fun ChatApp(
                                         val dlUrl = parts.getOrNull(3) ?: ""
                                         val keyB64 = parts.getOrNull(4) ?: ""
                                         val safeName = "${msg.uid}_${fName.replace(Regex("[^a-zA-Z0-9._-]"), "_")}"
+                                        val isVaultOnlyKind = (kind == "HDIMG" || kind == "HDVOICE")
                                         val expectedFile = remember(msg.uid, safeName) {
-                                            com.desertcomm.core.EncryptedMediaTransfer.stableCacheFile(context, keyB64, fName).let { f -> if (f.exists() && f.length() > 0) f else java.io.File(java.io.File(context.filesDir, "sada_media"), safeName) }
+                                            if (isVaultOnlyKind) {
+                                                com.desertcomm.core.EncryptedMediaTransfer.encryptedVaultFile(context, keyB64)
+                                            } else {
+                                                com.desertcomm.core.EncryptedMediaTransfer.stableCacheFile(context, keyB64, fName).let { f -> if (f.exists() && f.length() > 0) f else java.io.File(java.io.File(context.filesDir, "sada_media"), safeName) }
+                                            }
                                         }
-                                        var localFile by remember(msg.uid) { mutableStateOf(expectedFile.takeIf { it.exists() }) }
+                                        var localFile by remember(msg.uid) { mutableStateOf(expectedFile.takeIf { it.exists() && it.length() > 0L }) }
                                         val dlProgCheck = transferProgress[msg.uid]
                                         LaunchedEffect(msg.uid, isOnlineUnlimited, localFile) {
-                                            if (localFile == null && dlProgCheck == null && isOnlineUnlimited && (kind == "HDIMG" || kind == "HDVOICE") && dlUrl.startsWith("http")) {
-                                                ChatRepository.downloadMediaForMessage(context, msg.uid, fName, dlUrl, keyB64) { readyFile ->
+                                            if (localFile == null && dlProgCheck == null && isOnlineUnlimited && isVaultOnlyKind && dlUrl.startsWith("http")) {
+                                                ChatRepository.downloadMediaForMessage(context, msg.uid, fName, dlUrl, keyB64, writePlainToDisk = false) { readyFile ->
                                                     localFile = readyFile
                                                 }
                                             }
@@ -2244,12 +2249,15 @@ fun ChatApp(
                                             else -> "📄"
                                         }
                                         if (kind == "HDIMG" && localFile != null) {
-                                            val bmp = remember(localFile) { android.graphics.BitmapFactory.decodeFile(localFile!!.absolutePath) }
+                                            val imgBytes = remember(localFile) { com.desertcomm.core.EncryptedMediaTransfer.decryptVaultBytes(context, keyB64) }
+                                            val bmp = remember(imgBytes) { imgBytes?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) } }
                                             if (bmp != null) {
                                                 Image(
                                                     bitmap = bmp.asImageBitmap(),
                                                     contentDescription = fName,
-                                                    modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp).clip(RoundedCornerShape(10.dp)).combinedClickable(onClick = { fullScreenImageFile = localFile }),
+                                                    modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp).clip(RoundedCornerShape(10.dp)).combinedClickable(onClick = {
+                                                        imgBytes?.let { fullScreenImageB64 = android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP) }
+                                                    }),
                                                     contentScale = ContentScale.Crop
                                                 )
                                                 Spacer(Modifier.height(4.dp))
@@ -2270,8 +2278,13 @@ fun ChatApp(
                                                 labelWhenIdle = "صوت HD • $sizeLabel",
                                                 isMe = msg.isMe,
                                                 onTogglePlay = {
-                                                    VoiceNoteManager.togglePlayFile(msg.uid, localFile!!)
-                                                        .onFailure { BleManager.setStatus("تعذر تشغيل الصوت") }
+                                                    val vBytes = com.desertcomm.core.EncryptedMediaTransfer.decryptVaultBytes(context, keyB64)
+                                                    if (vBytes != null) {
+                                                        VoiceNoteManager.togglePlayBytes(msg.uid, vBytes)
+                                                            .onFailure { BleManager.setStatus("تعذر تشغيل الصوت") }
+                                                    } else {
+                                                        BleManager.setStatus("تعذر فك تشفير الصوت")
+                                                    }
                                                 },
                                                 onSeekMs = { ms -> VoiceNoteManager.seekTo(ms) },
                                                 onCycleSpeed = { VoiceNoteManager.cycleSpeed() }

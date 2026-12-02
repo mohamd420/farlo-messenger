@@ -156,17 +156,59 @@ object VoiceNoteManager {
         handler.post(progressTicker)
     }
 
-    fun togglePlayBase64(context: Context, uid: String, b64: String): Result<Unit> = runCatching {
+    fun togglePlayBytes(uid: String, bytes: ByteArray): Result<Unit> = runCatching {
         val cur = _playback.value
         if (cur.playingUid == uid && player != null) {
-            togglePlayFile(uid, activeTempFile ?: error("no file"))
+            if (cur.isPlaying) {
+                player?.pause()
+                handler.removeCallbacks(progressTicker)
+                _playback.value = cur.copy(isPlaying = false)
+            } else {
+                player?.start()
+                _playback.value = cur.copy(isPlaying = true)
+                handler.post(progressTicker)
+            }
             return@runCatching
         }
+        stopPlayback()
+        val dataSource = object : android.media.MediaDataSource() {
+            override fun getSize(): Long = bytes.size.toLong()
+            override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+                if (position >= bytes.size) return -1
+                val len = minOf(size, (bytes.size - position).toInt())
+                System.arraycopy(bytes, position.toInt(), buffer, offset, len)
+                return len
+            }
+            override fun close() {}
+        }
+        val mp = MediaPlayer().apply {
+            setDataSource(dataSource)
+            prepare()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                runCatching { playbackParams = PlaybackParams().setSpeed(_playback.value.speed) }
+            }
+            setOnCompletionListener {
+                handler.removeCallbacks(progressTicker)
+                _playback.value = VoicePlaybackState(speed = _playback.value.speed)
+                runCatching { it.release() }
+                if (player == it) player = null
+            }
+            start()
+        }
+        player = mp
+        _playback.value = VoicePlaybackState(
+            playingUid = uid,
+            isPlaying = true,
+            positionMs = 0,
+            durationMs = mp.duration.coerceAtLeast(1),
+            speed = _playback.value.speed
+        )
+        handler.post(progressTicker)
+    }
+
+    fun togglePlayBase64(context: Context, uid: String, b64: String): Result<Unit> = runCatching {
         val bytes = Base64.decode(b64, Base64.NO_WRAP)
-        val tmp = File(context.cacheDir, "sada_play_$uid.audio")
-        tmp.writeBytes(bytes)
-        activeTempFile = tmp
-        togglePlayFile(uid, tmp).getOrThrow()
+        togglePlayBytes(uid, bytes).getOrThrow()
     }
 
     fun cycleSpeed() {
