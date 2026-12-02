@@ -20,6 +20,33 @@ object EmbeddedTorManager {
     @Volatile var socksPort: Int = 9050
         private set
 
+    private val torNoLeakDns = object : okhttp3.Dns {
+        override fun lookup(hostname: String): List<java.net.InetAddress> =
+            listOf(java.net.InetAddress.getByAddress(hostname, byteArrayOf(0, 0, 0, 0)))
+    }
+
+    fun applyTorNoLeakSocks(builder: okhttp3.OkHttpClient.Builder, port: Int): okhttp3.OkHttpClient.Builder {
+        val socksProxy = java.net.Proxy(java.net.Proxy.Type.SOCKS, java.net.InetSocketAddress("127.0.0.1", port))
+        val sf = object : javax.net.SocketFactory() {
+            private fun unresolvedSocket(): java.net.Socket = object : java.net.Socket(socksProxy) {
+                override fun connect(endpoint: java.net.SocketAddress?, timeout: Int) {
+                    val target = if (endpoint is java.net.InetSocketAddress) {
+                        java.net.InetSocketAddress.createUnresolved(endpoint.hostString, endpoint.port)
+                    } else endpoint
+                    super.connect(target, timeout)
+                }
+            }
+            override fun createSocket(): java.net.Socket = unresolvedSocket()
+            override fun createSocket(host: String, p: Int): java.net.Socket = unresolvedSocket().apply {
+                connect(java.net.InetSocketAddress.createUnresolved(host, p))
+            }
+            override fun createSocket(host: String, p: Int, localHost: java.net.InetAddress, localPort: Int): java.net.Socket = createSocket(host, p)
+            override fun createSocket(host: java.net.InetAddress, p: Int): java.net.Socket = createSocket(host.hostName, p)
+            override fun createSocket(address: java.net.InetAddress, p: Int, localAddress: java.net.InetAddress, localPort: Int): java.net.Socket = createSocket(address.hostName, p)
+        }
+        return builder.proxy(java.net.Proxy.NO_PROXY).dns(torNoLeakDns).socketFactory(sf)
+    }
+
     private var bound = false
     private var torService: TorService? = null
     private var receiverRegistered = false

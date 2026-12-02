@@ -197,7 +197,10 @@ object HardwareKeystore {
             out[0] = cipher.iv.size.toByte()
             System.arraycopy(cipher.iv, 0, out, 1, cipher.iv.size)
             System.arraycopy(ct, 0, out, 1 + cipher.iv.size, ct.size)
-            File(context.filesDir, "desertcomm_chats.enc").writeBytes(out)
+            val target = File(context.filesDir, "desertcomm_chats.enc")
+            val tmp = File(context.filesDir, "desertcomm_chats.enc.tmp")
+            tmp.writeBytes(out)
+            if (!tmp.renameTo(target)) { target.writeBytes(out); runCatching { tmp.delete() } }
         }
     }
 
@@ -441,7 +444,7 @@ object HardwareKeystore {
             ed.putLong("pin_lock_until_elapsed", android.os.SystemClock.elapsedRealtime() + delayMs)
             ed.putInt("pin_lock_boot_count", currentBootCount(context))
         }
-        ed.apply()
+        ed.commit()
         return delayMs
     }
 

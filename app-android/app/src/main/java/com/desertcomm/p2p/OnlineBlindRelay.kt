@@ -42,7 +42,10 @@ object OnlineBlindRelay {
         .pingInterval(45, TimeUnit.SECONDS)
         .connectTimeout(if (useTor) 20 else 6, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.SECONDS)
-        .apply { if (useTor) proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port))) }
+        .apply {
+            if (useTor) EmbeddedTorManager.applyTorNoLeakSocks(this, port)
+            else dns(com.desertcomm.core.EncryptedMediaTransfer.safeDns)
+        }
         .build()
 
     private val pendingOkCallbacks = java.util.concurrent.ConcurrentHashMap<String, (Boolean) -> Unit>()

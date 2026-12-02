@@ -70,10 +70,11 @@ object MediaActionsHelper {
 
     fun saveToDownloads(context: Context, file: File, displayName: String = file.name) {
         runCatching {
-            val mime = guessMimeType(displayName)
+            val safeName = File(displayName).name.replace(Regex("[^a-zA-Z0-9._-]"), "_").trimStart('.').ifEmpty { "file_${System.currentTimeMillis()}" }
+            val mime = guessMimeType(safeName)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val values = ContentValues().apply {
-                    put(MediaStore.Downloads.DISPLAY_NAME, displayName)
+                    put(MediaStore.Downloads.DISPLAY_NAME, safeName)
                     put(MediaStore.Downloads.MIME_TYPE, mime)
                     put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Farlo")
                 }
@@ -85,9 +86,11 @@ object MediaActionsHelper {
             } else {
                 @Suppress("DEPRECATION")
                 val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Farlo").apply { mkdirs() }
-                file.copyTo(File(dir, displayName), overwrite = true)
+                val target = File(dir, safeName)
+                if (!target.canonicalPath.startsWith(dir.canonicalPath + File.separator)) error("Invalid target filename")
+                file.copyTo(target, overwrite = true)
             }
-            Toast.makeText(context, "تم الحفظ في Downloads/Farlo/$displayName", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, "تم الحفظ في Downloads/Farlo/$safeName", Toast.LENGTH_LONG).show()
         }.onFailure { err ->
             Toast.makeText(context, "فشل الحفظ: ${err.message}", Toast.LENGTH_LONG).show()
         }

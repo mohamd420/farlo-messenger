@@ -238,7 +238,7 @@ class MainActivity : ComponentActivity() {
                                             }) { Text(tr.biometricBtn) }
                                         }
                                     }
-                                    Text(tr.duressHint, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+
                                 }
                             }
                         } else if (isDuressMode) {
@@ -480,14 +480,15 @@ fun ChatApp(
     }
 
     var showQrSourceDialog by remember { mutableStateOf(false) }
-    val handleQrPayload: (String) -> Unit = hqr@{ rawIn ->
+    val handleQrPayload: (String) -> Boolean = hqr@{ rawIn ->
         if (rawIn.startsWith("GRP|")) {
             val gid = ChatRepository.joinGroupFromCode(context, rawIn)
             if (gid != null) {
-                if (gid.isNotBlank()) { activeChatId = gid } else { android.widget.Toast.makeText(context, SadaStrings.tr("المجموعات معلّقة مؤقتاً في v5.0.1 حتى تفعيل نظام المشرفين + OpenMLS في v5.1", "Groups are temporarily paused in v5.0.1 pending Admin-signed OpenMLS in v5.1"), android.widget.Toast.LENGTH_LONG).show() }
+                if (gid.isNotBlank()) { activeChatId = gid }
                 BleManager.setStatus("تم الانضمام للمجموعة بنجاح")
+                return@hqr true
             }
-            return@hqr
+            return@hqr false
         }
         val splitIdx = rawIn.indexOf(':')
         val clean = (if (splitIdx > 0) rawIn.substring(0, splitIdx) else rawIn).trim().uppercase()
@@ -502,15 +503,17 @@ fun ChatApp(
                 val msg = com.desertcomm.ui.SadaStrings.tr("⚠️ تم رفض QR: المفتاح لا يطابق $clean أو قديم (حدّث التطبيق لدى الطرف الآخر)", "⚠️ QR rejected: key mismatch or legacy QR")
                 BleManager.setStatus(msg)
                 android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
-                return@hqr
+                return@hqr false
             }
             ChatRepository.savePeer(context, clean)
             activeChatId = clean
             BleManager.setStatus("تمت إضافة $clean عبر QR بنجاح")
+            return@hqr true
         } else {
             val msg = com.desertcomm.ui.SadaStrings.tr("رمز QR غير تابع لـ Farlo", "Invalid Farlo QR code")
             BleManager.setStatus(msg)
             android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+            return@hqr false
         }
     }
     val qrImagePickerLauncher = rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetContent()) { uri ->
@@ -527,38 +530,11 @@ fun ChatApp(
     }
     val qrScanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
         val rawIn = result.contents?.trim() ?: return@rememberLauncherForActivityResult
-        handleQrPayload(rawIn)
-        val scannedId = rawIn.substringBefore(':').trim().uppercase()
-        if (scannedId.startsWith("DC-") && HardwareKeystore.getPeerPublicKey(context, scannedId) != null) {
-            SafetyNumberHelper.setPeerVerified(context, scannedId, true)
-        }
-        return@rememberLauncherForActivityResult
-        if (rawIn.startsWith("GRP|")) {
-            val gid = ChatRepository.joinGroupFromCode(context, rawIn)
-            if (gid != null) {
-                if (gid.isNotBlank()) { activeChatId = gid } else { android.widget.Toast.makeText(context, SadaStrings.tr("المجموعات معلّقة مؤقتاً في v5.0.1 حتى تفعيل نظام المشرفين + OpenMLS في v5.1", "Groups are temporarily paused in v5.0.1 pending Admin-signed OpenMLS in v5.1"), android.widget.Toast.LENGTH_LONG).show() }
-                BleManager.setStatus("تم الانضمام للمجموعة بنجاح")
+        if (handleQrPayload(rawIn)) {
+            val scannedId = rawIn.substringBefore(':').trim().uppercase()
+            if (scannedId.startsWith("DC-") && HardwareKeystore.getPeerPublicKey(context, scannedId) != null) {
+                SafetyNumberHelper.setPeerVerified(context, scannedId, true)
             }
-            return@rememberLauncherForActivityResult
-        }
-        val splitIdx = rawIn.indexOf(':')
-        val clean = (if (splitIdx > 0) rawIn.substring(0, splitIdx) else rawIn).trim().uppercase()
-        if (clean.startsWith("DC-")) {
-            val keyOk = if (splitIdx > 0) {
-                val kp = rawIn.substring(splitIdx + 1).trim().split(".", limit = 2)
-                val xPk = runCatching { Base64.decode(kp[0], Base64.NO_WRAP) }.getOrNull()
-                val edPk = kp.getOrNull(1)?.let { runCatching { Base64.decode(it, Base64.NO_WRAP) }.getOrNull() }
-                xPk != null && edPk != null && HardwareKeystore.savePeerKeysV5(context, clean, xPk, edPk)
-            } else false
-            if (!keyOk) {
-                BleManager.setStatus(com.desertcomm.ui.SadaStrings.tr("⚠️ تم رفض QR: المفتاح لا يطابق $clean أو يختلف عن المفتاح المثبّت مسبقاً", "⚠️ QR rejected: key mismatch for $clean or conflicts with pinned key"))
-                return@rememberLauncherForActivityResult
-            }
-            ChatRepository.savePeer(context, clean)
-            activeChatId = clean
-            BleManager.setStatus("تمت إضافة $clean عبر QR بنجاح")
-        } else {
-            BleManager.setStatus("رمز QR غير تابع لـ DesertComm")
         }
     }
 
@@ -2234,8 +2210,9 @@ fun ChatApp(
                                         var localFile by remember(msg.uid) { mutableStateOf(expectedFile.takeIf { it.exists() && it.length() > 0L }) }
                                         val dlProgCheck = transferProgress[msg.uid]
                                         LaunchedEffect(msg.uid, isOnlineUnlimited, localFile) {
-                                            if (localFile == null && dlProgCheck == null && isOnlineUnlimited && isVaultOnlyKind && dlUrl.startsWith("http")) {
-                                                ChatRepository.downloadMediaForMessage(context, msg.uid, fName, dlUrl, keyB64, writePlainToDisk = false) { readyFile ->
+                                            val isTrustedChat = currentChat.startsWith("GRP-") || savedPeers.any { it.equals(currentChat, ignoreCase = true) }
+                                            if (isTrustedChat && localFile == null && dlProgCheck == null && isOnlineUnlimited && isVaultOnlyKind && dlUrl.startsWith("http")) {
+                                                ChatRepository.downloadMediaForMessage(context, msg.uid, fName, dlUrl, keyB64, maxBytes = 8L * 1024L * 1024L, writePlainToDisk = false) { readyFile ->
                                                     localFile = readyFile
                                                 }
                                             }

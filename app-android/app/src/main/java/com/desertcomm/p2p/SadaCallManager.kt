@@ -529,8 +529,9 @@ object SadaCallManager {
         }
     }
 
-    fun onIncomingPttLive(context: Context, uid: String, body: String) {
-        if (!_pttState.value.isChannelOpen) return
+    fun onIncomingPttLive(context: Context, senderId: String, uid: String, body: String) {
+        val st = _pttState.value
+        if (!st.isChannelOpen || !st.peerId.equals(senderId, ignoreCase = true)) return
         val p = body.split("|", limit = 3)
         if (p.size < 3) return
         val ts = p[1].toLongOrNull() ?: 0L

@@ -88,8 +88,9 @@ object ChatRepository {
             BleManager.setStatus(com.desertcomm.ui.SadaStrings.tr("⚠️ تحذير: تغيّر مفتاح توقيع $sender!", "⚠️ Alert: $sender signing key mismatch!"))
             return@synchronized false
         }
-        if (existingX25519 == null) HardwareKeystore.savePeerPublicKey(appContext, sender, pk)
-        if (pinnedEd == null) edPrefs.edit().putString(sender, vkB64).commit()
+        if (existingX25519 == null || pinnedEd == null) {
+            if (!HardwareKeystore.savePeerKeysV5(appContext, sender, pk, vkBytes)) return@synchronized false
+        }
         true
         }
     }
@@ -657,7 +658,7 @@ object ChatRepository {
                                             return
                                         }
                                         val senderLabel = resolveDisplayName(sender)
-                                        if (body.startsWith("PTT_LIVE|")) { if (!HardwareKeystore.isMuted(appContext) && isUiInForeground) { mainHandler.post { com.desertcomm.p2p.SadaCallManager.onIncomingPttLive(appContext, bundleUid, body) } }; return }
+                                        if (body.startsWith("PTT_LIVE|")) { if (!HardwareKeystore.isMuted(appContext) && isUiInForeground) { mainHandler.post { com.desertcomm.p2p.SadaCallManager.onIncomingPttLive(appContext, matchedGroupId, bundleUid, body) } }; return }
                             val displayBody = if (body.startsWith("VOICE:") || body.startsWith("IMG:")) body else "$senderLabel:\n$body"
                                         if (_conversations.value[matchedGroupId]?.any { it.uid == signedMsgUid } == true) return
                                         appendMessage(matchedGroupId, ChatMessage(displayBody, isMe = false, timeText = nowTime(), statusBadge = if (hops > 0) "↻$hops" else "", uid = signedMsgUid, expiresAtMs = computeExpiryMs(body)))
@@ -834,7 +835,7 @@ object ChatRepository {
                     }
                     if (body.startsWith("PTT_LIVE|")) {
                         if (_savedPeers.value.any { it.equals(sender, ignoreCase = true) } && !HardwareKeystore.isMuted(appContext) && isUiInForeground) {
-                            mainHandler.post { com.desertcomm.p2p.SadaCallManager.onIncomingPttLive(appContext, bundleUid, body) }
+                            mainHandler.post { com.desertcomm.p2p.SadaCallManager.onIncomingPttLive(appContext, sender, bundleUid, body) }
                         }
                         return
                     }
@@ -1054,7 +1055,6 @@ object ChatRepository {
                                     }
                                     return
                                 }
-                                savePeer(appContext, sender)
                                 val hopTag = if (hops > 0) "↻$hops" else ""
                                 if (_conversations.value[sender]?.any { it.uid == signedMsgUid } == true) return
                                 appendMessage(sender, ChatMessage(body, isMe = false, timeText = nowTime(), statusBadge = hopTag, uid = signedMsgUid, expiresAtMs = computeExpiryMs(body)))
@@ -1116,7 +1116,7 @@ object ChatRepository {
     private fun flushDtnOverBle(appContext: Context, key: ByteArray) {
         val relays = NativeBridgeV3.dtnListRelayBundles(System.currentTimeMillis()) ?: return
         if (relays.isEmpty()) return
-        val peerId = BleManager.connectedPeerId ?: "UNKNOWN_PEER"
+        val peerId = lastVerifiedBlePeerId ?: return
         val peerTag = blindDestTag(peerId)
         val alreadySent = sentToPeerBundles.getOrPut(peerId) { mutableMapOf() }
 

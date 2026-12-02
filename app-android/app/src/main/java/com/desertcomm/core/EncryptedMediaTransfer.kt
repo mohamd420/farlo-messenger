@@ -22,7 +22,7 @@ import java.util.concurrent.TimeUnit
 data class UploadedMediaResult(val downloadUrl: String, val keyB64: String, val fileName: String, val sizeBytes: Long)
 
 object EncryptedMediaTransfer {
-    private val safeDns = object : okhttp3.Dns {
+    internal val safeDns = object : okhttp3.Dns {
         override fun lookup(hostname: String): List<java.net.InetAddress> {
             val addrs = okhttp3.Dns.SYSTEM.lookup(hostname)
             if (addrs.any {
@@ -55,19 +55,34 @@ object EncryptedMediaTransfer {
         .readTimeout(120, TimeUnit.SECONDS)
         .build()
 
-    private fun clientFor(context: Context): OkHttpClient = if (HardwareKeystore.isTorProxyEnabled(context)) torClient.newBuilder().proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", com.desertcomm.p2p.EmbeddedTorManager.socksPort))).followRedirects(false)
-        .followSslRedirects(false)
-        .connectTimeout(25, TimeUnit.SECONDS).build() else directClient
+    private fun clientFor(context: Context): OkHttpClient = if (HardwareKeystore.isTorProxyEnabled(context)) {
+        com.desertcomm.p2p.EmbeddedTorManager.applyTorNoLeakSocks(
+            torClient.newBuilder()
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .connectTimeout(25, TimeUnit.SECONDS),
+            com.desertcomm.p2p.EmbeddedTorManager.socksPort
+        ).build()
+    } else directClient
+
+    private fun safeMediaId(keyB64: String): String =
+        com.desertcomm.p2p.NostrCrypto.sha256Hex("media-id|$keyB64").take(16)
 
     fun encryptedVaultFile(context: Context, keyB64: String): File {
         val dir = File(context.filesDir, "farlo_media_enc").apply { mkdirs(); runCatching { File(this, ".nomedia").createNewFile() } }
-        val sid = keyB64.replace(Regex("[^a-zA-Z0-9]"), "").take(16).ifEmpty { "m" }
+        val sid = safeMediaId(keyB64)
         return File(dir, "$sid.enc")
     }
 
     fun wipeVolatileMediaCache(context: Context, includeShare: Boolean = false) {
         runCatching { File(context.cacheDir, "farlo_tmp").deleteRecursively() }
-        if (includeShare) runCatching { File(context.cacheDir, "share").deleteRecursively() }
+        if (includeShare) {
+            runCatching { File(context.cacheDir, "share").deleteRecursively() }
+            runCatching {
+                context.cacheDir.listFiles { f -> f.name.startsWith("sada_voice_") }
+                    ?.forEach { runCatching { it.delete() } }
+            }
+        }
         runCatching {
             context.cacheDir.listFiles { f -> f.name.startsWith("sada_play_") && f.name.endsWith(".audio") }
                 ?.forEach { runCatching { it.delete() } }
@@ -76,7 +91,7 @@ object EncryptedMediaTransfer {
 
     fun stableCacheFile(context: Context, keyB64: String, fileName: String): File {
         val dir = File(context.cacheDir, "farlo_tmp").apply { mkdirs(); runCatching { File(this, ".nomedia").createNewFile() } }
-        val sid = keyB64.replace(Regex("[^a-zA-Z0-9]"), "").take(16).ifEmpty { "m" }
+        val sid = safeMediaId(keyB64)
         val clean = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
         return File(dir, "${sid}_${clean}")
     }
@@ -171,10 +186,7 @@ object EncryptedMediaTransfer {
         val customUrl = HardwareKeystore.getRelayServerUrl(context)
 
         val dlUrl = if (!customUrl.contains("ntfy.sh")) {
-            runCatching { uploadToNtfy(context, client, encrypted, onProgress) }
-                .recoverCatching { uploadToCatbox(client, encrypted, onProgress) }
-                .recoverCatching { uploadToFilebin(client, encrypted, onProgress) }
-                .getOrThrow()
+            uploadToNtfy(context, client, encrypted, onProgress)
         } else {
             runCatching { uploadToTmpFiles(client, encrypted, onProgress) }
                 .recoverCatching { uploadToCatbox(client, encrypted, onProgress) }
