@@ -16,6 +16,12 @@ object NativeBridge {
             ?: error("Null BLE shared key from Rust")
     }
 
+    fun safeComputeSharedKeyFor(myPublicKey: ByteArray, peerPublicKey: ByteArray): Result<ByteArray> = runCatching {
+        require(myPublicKey.size == 32 && peerPublicKey.size == 32) { "BLE keys must be 32 bytes" }
+        NativeBridgeV3.bleComputeSharedKeyFor(myPublicKey, peerPublicKey)?.takeIf { it.size == 32 }
+            ?: error("Null BLE shared key from Rust")
+    }
+
     fun safeSeal(key: ByteArray, plaintext: ByteArray): Result<List<ByteArray>> = runCatching {
         val sealed = NativeBridgeV3.sealDtnBody(key, plaintext) ?: error("Rust sealDtnBody failed")
         val total = ((sealed.size + CHUNK_SIZE - 1) / CHUNK_SIZE).coerceAtLeast(1)

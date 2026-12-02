@@ -60,14 +60,10 @@ object SafetyNumberHelper {
     fun isPeerVerified(context: Context, peerId: String): Boolean {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val key = peerId.trim().uppercase()
-        val storedFp = prefs.getString("verified_fp_$key", null)
-        if (storedFp != null) {
-            val myId = com.desertcomm.core.ChatRepository.myId.value
-            val (curFp, _) = currentRawFingerprint(context, myId, key)
-            return storedFp == curFp
-        }
-        val set = prefs.getStringSet(KEY_VERIFIED, emptySet()) ?: emptySet()
-        return !key.startsWith("GRP-") && set.contains(key)
+        val storedFp = prefs.getString("verified_fp_$key", null) ?: return false
+        val myId = com.desertcomm.core.ChatRepository.myId.value
+        val (curFp, _) = currentRawFingerprint(context, myId, key)
+        return storedFp == curFp
     }
 
     fun setPeerVerified(context: Context, peerId: String, verified: Boolean) {

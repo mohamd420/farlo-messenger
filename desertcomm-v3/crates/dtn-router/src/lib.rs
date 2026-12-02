@@ -61,7 +61,7 @@ impl BlindDtnStore {
 
         let cipher = XChaCha20Poly1305::new((&self.storage_key).into());
         let mut nonce_bytes = [0u8; 24];
-        rand::thread_rng().fill_bytes(&mut nonce_bytes);
+        rand::rngs::OsRng.fill_bytes(&mut nonce_bytes);
         let ct = cipher
             .encrypt(XNonce::from_slice(&nonce_bytes), opaque_payload.as_slice())
             .map_err(|_| DtnError::StorageCryptoError)?;

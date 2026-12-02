@@ -204,9 +204,12 @@ object SadaCallManager {
 
     private fun createPeerConnection(appContext: Context, cid: String, peerId: String, sendMode: SendTransportMode): PeerConnection {
         val f = ensureFactory(appContext)
-        val activeIce = if (com.desertcomm.security.HardwareKeystore.isTorProxyEnabled(appContext)) emptyList() else iceServers; val rtcConfig = PeerConnection.RTCConfiguration(activeIce).apply {
+        val torOn = com.desertcomm.security.HardwareKeystore.isTorProxyEnabled(appContext)
+        val relayOnly = torOn || com.desertcomm.security.HardwareKeystore.isTurnRelayOnly(appContext)
+        val activeIce = if (torOn) emptyList() else iceServers
+        val rtcConfig = PeerConnection.RTCConfiguration(activeIce).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
-            iceTransportsType = if (com.desertcomm.security.HardwareKeystore.isTorProxyEnabled(appContext)) PeerConnection.IceTransportsType.RELAY else PeerConnection.IceTransportsType.ALL
+            iceTransportsType = if (relayOnly) PeerConnection.IceTransportsType.RELAY else PeerConnection.IceTransportsType.ALL
             continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_ONCE
         }
         val pc = f.createPeerConnection(rtcConfig, object : PeerConnection.Observer {
@@ -527,6 +530,7 @@ object SadaCallManager {
     }
 
     fun onIncomingPttLive(context: Context, uid: String, body: String) {
+        if (!_pttState.value.isChannelOpen) return
         val p = body.split("|", limit = 3)
         if (p.size < 3) return
         val ts = p[1].toLongOrNull() ?: 0L

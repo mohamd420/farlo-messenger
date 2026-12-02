@@ -460,48 +460,49 @@ object OnlineBlindRelay {
             return
         }
         val topic = topicForTag(destTag)
-        var sentViaNostr = false
+        val hasCustomNtfy = !baseUrl.contains("ntfy.sh")
 
-        // 1) البث اللامركزي الفوري عبر جميع مرحّلات Nostr المتصلة (مجاني تماماً وبدون 429)
-        if (nostrSockets.isNotEmpty()) { publishExecutor.execute {
-            runCatching {
-                val eventJson = NostrCrypto.buildSignedEventJson(NostrCrypto.sha256Hex(topic), dtnEnvelope, NOSTR_KIND)
-                val evId = Regex("\"id\":\"([0-9a-f]{64})\"").find(eventJson)?.groupValues?.get(1)
-                if (evId != null && onResult != null) {
-                    pendingOkCallbacks[evId] = onResult
-                }
-                var sentCount = 0
-                for ((url, ws) in nostrSockets) {
-                    if (nostrConnected.contains(url) && ws.send(eventJson)) {
-                        sentCount++
-                    }
-                }
-                if (sentCount > 0) {
+        // 1) البث اللامركزي الفوري عبر جميع مرحّلات Nostr المتصلة
+        if (nostrSockets.isNotEmpty()) {
+            publishExecutor.execute {
+                runCatching {
+                    val eventJson = NostrCrypto.buildSignedEventJson(NostrCrypto.sha256Hex(topic), dtnEnvelope, NOSTR_KIND)
+                    val evId = Regex("\"id\":\"([0-9a-f]{64})\"").find(eventJson)?.groupValues?.get(1)
                     if (evId != null && onResult != null) {
-                        reconnectExecutor.schedule({
-                            pendingOkCallbacks.remove(evId)?.let { cb -> ensureConnected(); cb(false) }
-                        }, 3500L, TimeUnit.MILLISECONDS)
-                    } else {
-                        onResult?.invoke(true)
+                        pendingOkCallbacks[evId] = onResult
                     }
-                } else {
-                    if (evId != null) pendingOkCallbacks.remove(evId)
-                    ensureConnected(); onResult?.invoke(false)
+                    var sentCount = 0
+                    for ((url, ws) in nostrSockets) {
+                        if (nostrConnected.contains(url) && ws.send(eventJson)) {
+                            sentCount++
+                        }
+                    }
+                    if (sentCount > 0) {
+                        if (hasCustomNtfy) publishViaNtfy(topic, dtnEnvelope, null)
+                        if (evId != null && onResult != null) {
+                            reconnectExecutor.schedule({
+                                pendingOkCallbacks.remove(evId)?.let { cb -> ensureConnected(); cb(false) }
+                            }, 3500L, TimeUnit.MILLISECONDS)
+                        } else {
+                            onResult?.invoke(true)
+                        }
+                    } else {
+                        if (evId != null) pendingOkCallbacks.remove(evId)
+                        ensureConnected()
+                        if (hasCustomNtfy) publishViaNtfy(topic, dtnEnvelope, onResult) else onResult?.invoke(false)
+                    }
                 }
-            }
-        }; return }
-
-        if (sentViaNostr) {
-            onResult?.invoke(true)
-            // بث إضافي صامت عبر ntfy فقط إذا كان المستخدم يستخدم رابطاً خاصاً غير الافتراضي
-            if (!baseUrl.contains("ntfy.sh")) {
-                publishViaNtfy(topic, dtnEnvelope, null)
             }
             return
         }
 
-        // 2) الاحتياط عبر ntfy إذا لم يتصل أي مرحّل Nostr بعد
-        publishViaNtfy(topic, dtnEnvelope, onResult)
+        // 2) الاحتياط عبر الخادم الخاص فقط (لا سقوط صامت نحو ntfy.sh العام)
+        if (hasCustomNtfy) {
+            publishViaNtfy(topic, dtnEnvelope, onResult)
+        } else {
+            ensureConnected()
+            onResult?.invoke(false)
+        }
     }
 
     private fun publishViaNtfy(topic: String, dtnEnvelope: String, onResult: ((Boolean) -> Unit)?) {

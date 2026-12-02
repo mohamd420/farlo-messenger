@@ -410,9 +410,26 @@ object HardwareKeystore {
         return false
     }
 
+    private fun currentBootCount(context: Context): Int =
+        runCatching { android.provider.Settings.Global.getInt(context.contentResolver, android.provider.Settings.Global.BOOT_COUNT, 0) }.getOrDefault(0)
+
     fun getPinLockoutRemainingMs(context: Context): Long {
-        val until = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getLong("pin_lock_until_ms", 0L)
-        return (until - System.currentTimeMillis()).coerceAtLeast(0L)
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val untilElapsed = prefs.getLong("pin_lock_until_elapsed", 0L)
+        if (untilElapsed <= 0L) return 0L
+        val savedBoot = prefs.getInt("pin_lock_boot_count", -1)
+        val curBoot = currentBootCount(context)
+        val nowElapsed = android.os.SystemClock.elapsedRealtime()
+        if (savedBoot != curBoot || nowElapsed < 0L) {
+            val tries = prefs.getInt("pin_fail_count", 0)
+            if (tries >= 5) {
+                val penalty = (1L shl ((tries - 5).coerceAtMost(5))) * 5_000L
+                prefs.edit().putLong("pin_lock_until_elapsed", nowElapsed + penalty).putInt("pin_lock_boot_count", curBoot).apply()
+                return penalty
+            }
+            return 0L
+        }
+        return (untilElapsed - nowElapsed).coerceAtLeast(0L)
     }
 
     fun recordPinFailure(context: Context): Long {
@@ -420,14 +437,25 @@ object HardwareKeystore {
         val tries = prefs.getInt("pin_fail_count", 0) + 1
         val delayMs = if (tries >= 5) (1L shl ((tries - 5).coerceAtMost(5))) * 5_000L else 0L
         val ed = prefs.edit().putInt("pin_fail_count", tries)
-        if (delayMs > 0L) ed.putLong("pin_lock_until_ms", System.currentTimeMillis() + delayMs)
+        if (delayMs > 0L) {
+            ed.putLong("pin_lock_until_elapsed", android.os.SystemClock.elapsedRealtime() + delayMs)
+            ed.putInt("pin_lock_boot_count", currentBootCount(context))
+        }
         ed.apply()
         return delayMs
     }
 
     fun resetPinFailures(context: Context) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
-            .remove("pin_fail_count").remove("pin_lock_until_ms").apply()
+            .remove("pin_fail_count").remove("pin_lock_until_ms")
+            .remove("pin_lock_until_elapsed").remove("pin_lock_boot_count").apply()
+    }
+
+    fun isTurnRelayOnly(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean("turn_relay_only", false)
+
+    fun setTurnRelayOnly(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putBoolean("turn_relay_only", enabled).apply()
     }
 
     fun isTorProxyEnabled(context: Context): Boolean =
@@ -494,8 +522,60 @@ object HardwareKeystore {
         "enc:" + Base64.encodeToString(blob, Base64.NO_WRAP)
     }.getOrNull()
 
+    @Synchronized
+    fun migrateLegacyStorageToAad(context: Context) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs.getBoolean("pq_aad_migrated_v5111", false)) return
+        val ed = prefs.edit()
+        prefs.all.forEach { (k, v) ->
+            val s = v as? String ?: return@forEach
+            if (!s.startsWith("enc:")) {
+                if (k.startsWith("grp_key_")) {
+                    val cleanId = k.removePrefix("grp_key_").trim().uppercase()
+                    val raw = runCatching { Base64.decode(s, Base64.NO_WRAP) }.getOrNull()?.takeIf { it.size == 32 }
+                    if (raw != null) encryptKeystoreAad(raw, "grp_key|$cleanId")?.let { ed.putString(k, it) }
+                } else if (k.startsWith("grp_chain_")) {
+                    val parts = k.removePrefix("grp_chain_").split("_", limit = 3)
+                    if (parts.size == 3) {
+                        val raw = runCatching { Base64.decode(s, Base64.NO_WRAP) }.getOrNull()
+                        if (raw != null) encryptKeystoreAad(raw, "grp_chain|${parts[0]}|${parts[1]}|${parts[2]}")?.let { ed.putString(k, it) }
+                    }
+                }
+            }
+        }
+        val pqPrefs = context.getSharedPreferences("farlo_pq_sessions_v3", Context.MODE_PRIVATE)
+        val pqKey = runCatching { getOrCreatePqAesKey() }.getOrNull()
+        if (pqKey != null) {
+            val pqEd = pqPrefs.edit()
+            pqPrefs.all.forEach { (tag, v) ->
+                val b64 = v as? String ?: return@forEach
+                if (!b64.startsWith("aad1:")) {
+                    runCatching {
+                        val blob = Base64.decode(b64, Base64.NO_WRAP)
+                        if (blob.size > 28) {
+                            val dec = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+                            dec.init(javax.crypto.Cipher.DECRYPT_MODE, pqKey, javax.crypto.spec.GCMParameterSpec(128, blob, 0, 12))
+                            val pt = dec.doFinal(blob, 12, blob.size - 12)
+                            val enc = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+                            enc.init(javax.crypto.Cipher.ENCRYPT_MODE, pqKey)
+                            enc.updateAAD("pq_sess|$tag".toByteArray(Charsets.UTF_8))
+                            val iv = enc.iv
+                            val ct = enc.doFinal(pt)
+                            val newBlob = ByteArray(iv.size + ct.size)
+                            System.arraycopy(iv, 0, newBlob, 0, iv.size)
+                            System.arraycopy(ct, 0, newBlob, iv.size, ct.size)
+                            pqEd.putString(tag, "aad1:" + Base64.encodeToString(newBlob, Base64.NO_WRAP))
+                        }
+                    }
+                }
+            }
+            pqEd.commit()
+        }
+        ed.putBoolean("pq_aad_migrated_v5111", true).commit()
+    }
+
     internal fun decryptKeystoreAad(stored: String, aad: String): ByteArray? = runCatching {
-        if (!stored.startsWith("enc:")) return@runCatching Base64.decode(stored, Base64.NO_WRAP)
+        if (!stored.startsWith("enc:")) return@runCatching null
         val blob = Base64.decode(stored.removePrefix("enc:"), Base64.NO_WRAP)
         if (blob.size <= 28) return@runCatching null
         val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
@@ -509,28 +589,32 @@ object HardwareKeystore {
         return runCatching {
             val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, getOrCreatePqAesKey())
+            cipher.updateAAD("pq_sess|$peerTag".toByteArray(Charsets.UTF_8))
             val iv = cipher.iv
             val ct = cipher.doFinal(stateBytes)
             val blob = ByteArray(iv.size + ct.size)
             System.arraycopy(iv, 0, blob, 0, iv.size)
             System.arraycopy(ct, 0, blob, iv.size, ct.size)
             val prefs = context.getSharedPreferences("farlo_pq_sessions_v3", Context.MODE_PRIVATE)
-            prefs.edit().putString(peerTag, Base64.encodeToString(blob, Base64.NO_WRAP)).commit()
+            prefs.edit().putString(peerTag, "aad1:" + Base64.encodeToString(blob, Base64.NO_WRAP)).commit()
         }.getOrDefault(false)
     }
 
     @Synchronized
     fun loadAllPqSessionStates(context: Context): Map<String, ByteArray> {
+        migrateLegacyStorageToAad(context)
         val out = mutableMapOf<String, ByteArray>()
         val prefs = context.getSharedPreferences("farlo_pq_sessions_v3", Context.MODE_PRIVATE)
         val key = runCatching { getOrCreatePqAesKey() }.getOrNull() ?: return out
         prefs.all.forEach { (tag, v) ->
             val b64 = v as? String ?: return@forEach
+            if (!b64.startsWith("aad1:")) return@forEach
             runCatching {
-                val blob = Base64.decode(b64, Base64.NO_WRAP)
+                val blob = Base64.decode(b64.removePrefix("aad1:"), Base64.NO_WRAP)
                 if (blob.size > 28) {
                     val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
                     cipher.init(javax.crypto.Cipher.DECRYPT_MODE, key, javax.crypto.spec.GCMParameterSpec(128, blob, 0, 12))
+                    cipher.updateAAD("pq_sess|$tag".toByteArray(Charsets.UTF_8))
                     out[tag] = cipher.doFinal(blob, 12, blob.size - 12)
                 }
             }

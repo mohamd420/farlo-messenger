@@ -183,21 +183,35 @@ object EncryptedMediaTransfer {
         }
 
         onProgress(1.0f)
-        val k64 = Base64.encodeToString(fileKey, Base64.NO_WRAP); val cleanName = fileName.replace("|", "_"); runCatching { encryptedVaultFile(context, k64).writeBytes(encrypted); stableCacheFile(context, k64, cleanName).writeBytes(rawBytes) }; UploadedMediaResult(dlUrl, k64, cleanName, rawBytes.size.toLong())
+        val k64 = Base64.encodeToString(fileKey, Base64.NO_WRAP); val cleanName = fileName.replace("|", "_"); runCatching { encryptedVaultFile(context, k64).writeBytes(encrypted) }; UploadedMediaResult(dlUrl, k64, cleanName, rawBytes.size.toLong())
     }
 
-    fun downloadAndDecryptToFile(context: Context, uid: String, downloadUrl: String, keyB64: String, fileName: String, maxBytes: Long = 25L * 1024L * 1024L, onProgress: (Float) -> Unit): Result<File> = runCatching {
+    fun decryptVaultBytes(context: Context, keyB64: String): ByteArray? = runCatching {
+        val vaultFile = encryptedVaultFile(context, keyB64)
+        if (!vaultFile.exists() || vaultFile.length() == 0L) return@runCatching null
+        val k = Base64.decode(keyB64, Base64.NO_WRAP)
+        NativeBridgeV3.openDtnBody(k, vaultFile.readBytes())
+    }.getOrNull()
+
+    fun downloadAndDecryptToFile(context: Context, uid: String, downloadUrl: String, keyB64: String, fileName: String, maxBytes: Long = 25L * 1024L * 1024L, writePlainToDisk: Boolean = true, onProgress: (Float) -> Unit): Result<File> = runCatching {
         val dir = File(context.filesDir, "sada_media").apply { mkdirs(); runCatching { File(this, ".nomedia").createNewFile() } }
+        val vaultFile = encryptedVaultFile(context, keyB64)
+        if (!writePlainToDisk && vaultFile.exists() && vaultFile.length() > 0) {
+            onProgress(1.0f)
+            return@runCatching vaultFile
+        }
         val outFile = stableCacheFile(context, keyB64, fileName)
-        if (outFile.exists() && outFile.length() > 0) {
+        if (writePlainToDisk && outFile.exists() && outFile.length() > 0) {
             onProgress(1.0f)
             return@runCatching outFile
         }
-        val vaultFile = encryptedVaultFile(context, keyB64)
         if (vaultFile.exists() && vaultFile.length() > 0) {
             val k = Base64.decode(keyB64, Base64.NO_WRAP)
             val dec = NativeBridgeV3.openDtnBody(k, vaultFile.readBytes())
-            if (dec != null) { outFile.writeBytes(dec); onProgress(1.0f); return@runCatching outFile }
+            if (dec != null) {
+                if (writePlainToDisk) { outFile.writeBytes(dec); onProgress(1.0f); return@runCatching outFile }
+                onProgress(1.0f); return@runCatching vaultFile
+            }
         }
         val client = clientFor(context)
 
@@ -272,8 +286,13 @@ object EncryptedMediaTransfer {
         val key = Base64.decode(keyB64, Base64.NO_WRAP)
         val plain = NativeBridgeV3.openDtnBody(key, encryptedBytes) ?: error("فشل فك تشفير الملف")
         runCatching { vaultFile.writeBytes(encryptedBytes) }
-        outFile.writeBytes(plain)
-        onProgress(1.0f)
-        outFile
+        if (writePlainToDisk) {
+            outFile.writeBytes(plain)
+            onProgress(1.0f)
+            outFile
+        } else {
+            onProgress(1.0f)
+            vaultFile
+        }
     }
 }

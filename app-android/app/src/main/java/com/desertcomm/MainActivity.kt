@@ -269,7 +269,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         if (!HardwareKeystore.isAppLockEnabled(this)) {
             appUnlockedState = true
-        } else if (lastPausedMs > 0L && (System.currentTimeMillis() - lastPausedMs) >= 3_000L) {
+        } else if (lastPausedMs > 0L && (android.os.SystemClock.elapsedRealtime() - lastPausedMs) >= 3_000L) {
             appUnlockedState = false
         }
         ChatRepository.onUiVisibilityChanged(true)
@@ -277,7 +277,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
-        lastPausedMs = System.currentTimeMillis()
+        lastPausedMs = android.os.SystemClock.elapsedRealtime()
         ChatRepository.onUiVisibilityChanged(false)
     }
 
@@ -749,6 +749,14 @@ fun ChatApp(
                         Switch(checked = isMuted, onCheckedChange = {
                             isMuted = it
                             HardwareKeystore.setMuted(context, it)
+                        })
+                    }
+                    var turnRelayOnly by remember { mutableStateOf(HardwareKeystore.isTurnRelayOnly(context)) }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(SadaStrings.tr("إخفاء IP المكالمات (TURN فقط)", "Hide Call IP (TURN Relay Only)"))
+                        Switch(checked = turnRelayOnly, onCheckedChange = {
+                            turnRelayOnly = it
+                            HardwareKeystore.setTurnRelayOnly(context, it)
                         })
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {

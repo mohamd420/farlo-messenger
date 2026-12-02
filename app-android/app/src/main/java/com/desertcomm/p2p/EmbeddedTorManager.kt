@@ -61,12 +61,9 @@ object EmbeddedTorManager {
         _status.value = TorService.STATUS_STARTING
         if (!receiverRegistered) {
             val filter = IntentFilter(TorService.ACTION_STATUS)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                appCtx.registerReceiver(statusReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-            } else {
-                @Suppress("DEPRECATION")
-                appCtx.registerReceiver(statusReceiver, filter)
-            }
+            androidx.core.content.ContextCompat.registerReceiver(
+                appCtx, statusReceiver, filter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+            )
             receiverRegistered = true
         }
         if (!bound) {

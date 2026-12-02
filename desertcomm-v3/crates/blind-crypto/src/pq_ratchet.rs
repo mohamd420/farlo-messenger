@@ -104,18 +104,19 @@ impl Drop for PqRatchetSession {
 }
 
 impl PqRatchetSession {
-    pub fn init_sender(shared_root: [u8; 32], peer_ratchet_pub: [u8; 32]) -> Self {
+    pub fn init_sender(shared_root: [u8; 32], peer_ratchet_pub: [u8; 32]) -> Result<Self, &'static str> {
         let hdr_key = blake3::derive_key("farlo-v5-hdr-key", &shared_root);
         let sk = StaticSecret::random_from_rng(OsRng);
         let pub_k = PublicKey::from(&sk);
         let dh = sk.diffie_hellman(&PublicKey::from(peer_ratchet_pub));
+        if !dh.was_contributory() { return Err("non-contributory peer ratchet key"); }
         let (rk, sck) = kdf_rk(&shared_root, dh.as_bytes());
-        Self {
+        Ok(Self {
             root_key: rk, hdr_key, dh_priv: sk.to_bytes(), dh_pub: pub_k.to_bytes(),
             peer_dh_pub: Some(peer_ratchet_pub), send_ck: Some(sck),
             recv_ck: Some(blake3::derive_key("farlo-v49-init-b2a", &shared_root)),
             ns: 0, nr: 0, skipped: HashMap::new(),
-        }
+        })
     }
 
     pub fn init_receiver(shared_root: [u8; 32], my_ratchet_priv: [u8; 32]) -> Self {
@@ -312,7 +313,7 @@ mod tests {
         let root_b = hybrid_pq_respond(&dk_b, &ct, &sk_b.to_bytes(), pk_a.as_bytes()).unwrap();
         assert_eq!(root_a, root_b);
 
-        let mut alice = PqRatchetSession::init_sender(root_a, *eph_b_pk.as_bytes());
+        let mut alice = PqRatchetSession::init_sender(root_a, *eph_b_pk.as_bytes()).unwrap();
         let mut bob = PqRatchetSession::init_receiver(root_b, eph_b_sk.to_bytes());
 
         let m1 = alice.encrypt(b"hello-pq").unwrap();
@@ -330,7 +331,8 @@ mod tests {
         let root = [0x42u8; 32];
         let bob_eph_sk = StaticSecret::random_from_rng(OsRng);
         let bob_eph_pk = PublicKey::from(&bob_eph_sk);
-        let mut alice = PqRatchetSession::init_sender(root, bob_eph_pk.to_bytes());
+        assert!(PqRatchetSession::init_sender(root, [0u8; 32]).is_err());
+        let mut alice = PqRatchetSession::init_sender(root, bob_eph_pk.to_bytes()).unwrap();
         let mut bob = PqRatchetSession::init_receiver(root, bob_eph_sk.to_bytes());
 
         let b1 = bob.encrypt(b"hello-from-bob-first").unwrap();

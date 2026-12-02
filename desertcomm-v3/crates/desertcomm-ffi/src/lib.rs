@@ -1,4 +1,4 @@
-use blind_crypto::{elligator2, SpatioTemporalCrv};
+use blind_crypto::SpatioTemporalCrv;
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use framing_clock_core::ResilientClock;
@@ -83,29 +83,8 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_generateElligator
     mut env: JNIEnv,
     _this: JObject,
 ) -> jobjectArray {
-    let mut rng = OsRng;
-    let (sec, pubk, rep) = elligator2::generate_elligator2_keypair(&mut rng);
-    let byte_class = match env.find_class("[B") {
-        Ok(c) => c,
-        Err(e) => { throw(&mut env, &format!("find_class: {e}")); return std::ptr::null_mut(); }
-    };
-    let null_obj = JObject::null();
-    let out = match env.new_object_array(3, &byte_class, &null_obj) {
-        Ok(a) => a,
-        Err(e) => { throw(&mut env, &format!("new_object_array: {e}")); return std::ptr::null_mut(); }
-    };
-    let parts: [&[u8]; 3] = [&sec.to_bytes(), pubk.as_bytes(), &rep];
-    for (i, p) in parts.iter().enumerate() {
-        let arr = match env.byte_array_from_slice(p) {
-            Ok(a) => a,
-            Err(e) => { throw(&mut env, &format!("byte_array_from_slice: {e}")); return std::ptr::null_mut(); }
-        };
-        if let Err(e) = env.set_object_array_element(&out, i as i32, &arr) {
-            throw(&mut env, &format!("set_object_array_element: {e}"));
-            return std::ptr::null_mut();
-        }
-    }
-    out.into_raw()
+    throw(&mut env, "Elligator2 FFI disabled pending constant-time implementation");
+    std::ptr::null_mut()
 }
 
 #[unsafe(no_mangle)]
@@ -302,10 +281,6 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_dtnListRelayBundl
         Err(e) => { throw(&mut env, &format!("find_class: {e}")); return std::ptr::null_mut(); }
     };
     let null_obj = JObject::null();
-    let _out = match env.new_object_array(store.len() as i32, &byte_class, &null_obj) {
-        Ok(a) => a,
-        Err(e) => { throw(&mut env, &format!("new_object_array: {e}")); return std::ptr::null_mut(); }
-    };
 
     let payloads = store.all_relay_payloads();
     let out = match env.new_object_array(payloads.len() as i32, &byte_class, &null_obj) {
@@ -659,7 +634,8 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_pqInitiateSession
     let mx = zeroize::Zeroizing::new(mx);
     let Ok((ct, root)) = blind_crypto::pq_ratchet::hybrid_pq_initiate(&ek, &mx, &px) else { return std::ptr::null_mut(); };
     let root = zeroize::Zeroizing::new(root);
-    if let Ok(mut map) = PQ_SESSIONS.lock() { map.insert(pid, blind_crypto::pq_ratchet::PqRatchetSession::init_sender(*root, pr)); }
+    let Ok(sess) = blind_crypto::pq_ratchet::PqRatchetSession::init_sender(*root, pr) else { return std::ptr::null_mut(); };
+    if let Ok(mut map) = PQ_SESSIONS.lock() { map.insert(pid, sess); }
     env.byte_array_from_slice(&ct).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
 }
 
@@ -771,7 +747,8 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_deriveIdV5(
     let id_str = format!("DC-{}", farlo_hex(&hash[..16]).to_uppercase());
     env.new_string(&id_str).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
 }
-static BLE_EPHEMERAL_PRIV: std::sync::Mutex<Option<zeroize::Zeroizing<[u8; 32]>>> = std::sync::Mutex::new(None);
+static BLE_EPHEMERAL_KEYS: Lazy<Mutex<std::collections::VecDeque<([u8; 32], zeroize::Zeroizing<[u8; 32]>)>>> =
+    Lazy::new(|| Mutex::new(std::collections::VecDeque::new()));
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_bleGenerateSessionKey(
@@ -781,10 +758,39 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_bleGenerateSessio
     use x25519_dalek::{PublicKey, StaticSecret};
     let sk = StaticSecret::random_from_rng(rand::rngs::OsRng);
     let pk = PublicKey::from(&sk);
-    if let Ok(mut g) = BLE_EPHEMERAL_PRIV.lock() {
-        *g = Some(zeroize::Zeroizing::new(sk.to_bytes()));
+    let pk_bytes = *pk.as_bytes();
+    if let Ok(mut q) = BLE_EPHEMERAL_KEYS.lock() {
+        while q.len() >= 8 { q.pop_front(); }
+        q.push_back((pk_bytes, zeroize::Zeroizing::new(sk.to_bytes())));
     }
-    env.byte_array_from_slice(pk.as_bytes()).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
+    env.byte_array_from_slice(&pk_bytes).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_bleComputeSharedKeyFor(
+    env: JNIEnv,
+    _this: JObject,
+    my_pub: JByteArray,
+    peer_pub: JByteArray,
+) -> jbyteArray {
+    use x25519_dalek::{PublicKey, StaticSecret};
+    let Ok(my_pub_b) = env.convert_byte_array(&my_pub) else { return std::ptr::null_mut(); };
+    let Ok(pub_bytes) = env.convert_byte_array(&peer_pub) else { return std::ptr::null_mut(); };
+    if my_pub_b.len() != 32 || pub_bytes.len() != 32 { return std::ptr::null_mut(); }
+    let mut mp_arr = [0u8; 32];
+    mp_arr.copy_from_slice(&my_pub_b);
+    let priv_bytes = BLE_EPHEMERAL_KEYS.lock().ok().and_then(|mut q| {
+        q.iter().position(|(k, _)| *k == mp_arr).and_then(|idx| q.remove(idx)).map(|(_, v)| v)
+    });
+    let Some(priv_bytes) = priv_bytes else { return std::ptr::null_mut(); };
+    let mut p_arr = [0u8; 32];
+    p_arr.copy_from_slice(&pub_bytes);
+    let sk = StaticSecret::from(*priv_bytes);
+    let dh = sk.diffie_hellman(&PublicKey::from(p_arr));
+    drop(priv_bytes);
+    if !dh.was_contributory() { return std::ptr::null_mut(); }
+    let link_key = zeroize::Zeroizing::new(blake3::derive_key("farlo-v5-ble-link-key", dh.as_bytes()));
+    env.byte_array_from_slice(&*link_key).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]
@@ -794,11 +800,10 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_bleComputeSharedK
     peer_pub: JByteArray,
 ) -> jbyteArray {
     use x25519_dalek::{PublicKey, StaticSecret};
-    use zeroize::Zeroize;
     let Ok(pub_bytes) = env.convert_byte_array(&peer_pub) else { return std::ptr::null_mut(); };
     if pub_bytes.len() != 32 { return std::ptr::null_mut(); }
-    let mut priv_opt = BLE_EPHEMERAL_PRIV.lock().ok().and_then(|mut g| g.take());
-    let Some(priv_bytes) = priv_opt.take() else { return std::ptr::null_mut(); };
+    let priv_bytes = BLE_EPHEMERAL_KEYS.lock().ok().and_then(|mut q| q.pop_back().map(|(_, v)| v));
+    let Some(priv_bytes) = priv_bytes else { return std::ptr::null_mut(); };
     let mut p_arr = [0u8; 32];
     p_arr.copy_from_slice(&pub_bytes);
     let sk = StaticSecret::from(*priv_bytes);

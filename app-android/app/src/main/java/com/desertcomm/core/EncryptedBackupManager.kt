@@ -32,7 +32,12 @@ object EncryptedBackupManager {
         val setMap = JSONObject()
         val boolMap = JSONObject()
         val intMap = JSONObject()
-        val skipKeys = setOf("wrapped_dtn_key", "wrapped_dtn_iv", "wrapped_static_priv", "wrapped_static_iv", "wrapped_static_pub", "static_pub_b64", "static_ed_pub_b64")
+        val skipKeys = setOf(
+            "wrapped_dtn_key", "wrapped_dtn_iv", "wrapped_static_priv", "wrapped_static_iv",
+            "wrapped_static_pub", "static_pub_b64", "static_ed_pub_b64",
+            "app_lock_pin_hash", "pin_fail_count", "pin_lock_until_ms",
+            "pin_lock_until_elapsed", "pin_lock_boot_count", "pq_aad_migrated_v5111"
+        )
 
         prefs.all.forEach { (k, v) ->
             if (k in skipKeys) return@forEach
@@ -126,7 +131,7 @@ object EncryptedBackupManager {
         val allowedStrings = setOf("my_display_name", "app_lang_override", "network_e2ee_passphrase")
         val allowedBooleans = setOf("ui_dark_mode", "notif_muted", "online_relay_enabled", "tor_proxy_enabled", "screen_security_enabled")
         val allowedSets = setOf("saved_peer_ids", "saved_groups", "peer_nicknames", "blocked_peers", "verified_peers_v1", "hidden_chats_v1")
-        fun isAllowedStrKey(k: String): Boolean = allowedStrings.contains(k) || k.startsWith("pub_DC-") || k.startsWith("grp_key_GRP-")
+        fun isAllowedStrKey(k: String): Boolean = allowedStrings.contains(k) || k.startsWith("pub_DC-") || k.startsWith("grp_key_GRP-") || k.startsWith("verified_fp_DC-")
 
         bundle.optJSONObject("strings")?.let { obj ->
             obj.keys().forEach { k ->
@@ -134,6 +139,13 @@ object EncryptedBackupManager {
                 if (!isAllowedStrKey(k) || v.length > 16384) return@forEach
                 val prefsNow = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 when {
+                    k.startsWith("verified_fp_DC-") -> {
+                        val idPart = k.removePrefix("verified_fp_")
+                        if (Regex("^DC-[0-9A-F]{32}$").matches(idPart) && Regex("^\\d{5}(  \\d{5}){5}$").matches(v)) {
+                            editor.putString(k, v)
+                            restoredItems++
+                        }
+                    }
                     k.startsWith("pub_DC-") -> {
                         val idPart = k.removePrefix("pub_")
                         val pkBytes = runCatching { Base64.decode(v, Base64.NO_WRAP) }.getOrNull()

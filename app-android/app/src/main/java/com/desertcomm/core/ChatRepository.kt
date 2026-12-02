@@ -380,6 +380,7 @@ object ChatRepository {
 
         cryptoExecutor.execute {
             runCatching {
+                HardwareKeystore.migrateLegacyStorageToAad(appContext)
                 val dtnKey = HardwareKeystore.getOrCreateDtnStorageKey(appContext)
                 NativeBridgeV3.initDtnStore(dtnKey)
                 HardwareKeystore.loadAllPqSessionStates(appContext).forEach { (tag, st) -> if (NativeBridgeV3.pqImportSession(tag, st)) pqActiveTags.add(tag) }
@@ -445,7 +446,7 @@ object ChatRepository {
                         BleManager.setStatus("فشل مفتاح الخادم: ${err.message}")
                         return@execute
                     }
-                    val shared = NativeBridge.safeComputeSharedKey(peerPubKey).getOrElse { err ->
+                    val shared = NativeBridge.safeComputeSharedKeyFor(serverPub, peerPubKey).getOrElse { err ->
                         BleManager.setStatus("فشل المفتاح المشترك: ${err.message}")
                         return@execute
                     }
@@ -458,7 +459,8 @@ object ChatRepository {
                     }
                 } else {
                     BleManager.setStatus("3/4: استلم العميل الرد، جاري حساب المفتاح...")
-                    val shared = NativeBridge.safeComputeSharedKey(peerPubKey).getOrElse { err ->
+                    val myEph = myBleEphPub ?: return@execute
+                    val shared = NativeBridge.safeComputeSharedKeyFor(myEph, peerPubKey).getOrElse { err ->
                         BleManager.setStatus("فشل إتمام المصافحة: ${err.message}")
                         return@execute
                     }
@@ -851,7 +853,7 @@ object ChatRepository {
                         val declBytes = mp.getOrNull(2)?.toLongOrNull() ?: Long.MAX_VALUE
                         val isSaved = _savedPeers.value.any { it.equals(sender, ignoreCase = true) }
                         if (isSaved && mp.size >= 5 && declBytes in 1..(8L * 1024L * 1024L) && mediaExecutor.activeCount < 2 && mediaExecutor.queue.size < 4) {
-                            downloadMediaForMessage(appContext, signedMsgUid, mp[1], mp[3], mp[4], maxBytes = 8L * 1024L * 1024L) {}
+                            downloadMediaForMessage(appContext, signedMsgUid, mp[1], mp[3], mp[4], maxBytes = 8L * 1024L * 1024L, writePlainToDisk = false) {}
                         }
                     }
                     if (body.startsWith("EXP|")) {
@@ -1207,11 +1209,14 @@ object ChatRepository {
         url: String,
         keyB64: String,
         maxBytes: Long = 25L * 1024L * 1024L,
+        writePlainToDisk: Boolean = true,
         onReady: (java.io.File) -> Unit
     ) {
-        val cachedFile = EncryptedMediaTransfer.stableCacheFile(appContext, keyB64, fileName); if (cachedFile.exists() && cachedFile.length() > 0) { mainHandler.post { onReady(cachedFile) }; return }; setProgress(msgUid, 0.05f)
+        val readyExisting = if (writePlainToDisk) EncryptedMediaTransfer.stableCacheFile(appContext, keyB64, fileName) else EncryptedMediaTransfer.encryptedVaultFile(appContext, keyB64)
+        if (readyExisting.exists() && readyExisting.length() > 0) { mainHandler.post { onReady(readyExisting) }; return }
+        setProgress(msgUid, 0.05f)
         mediaExecutor.execute {
-            EncryptedMediaTransfer.downloadAndDecryptToFile(appContext, msgUid, url, keyB64, fileName, maxBytes) { p ->
+            EncryptedMediaTransfer.downloadAndDecryptToFile(appContext, msgUid, url, keyB64, fileName, maxBytes, writePlainToDisk) { p ->
                 setProgress(msgUid, p)
             }.onSuccess { file ->
                 setProgress(msgUid, null)

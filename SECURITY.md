@@ -1,25 +1,25 @@
-# Security Policy — Farlo Messenger (v5.1.0)
+# Security Policy — Farlo Messenger (v5.1.11)
 
 ## Supported Version
 | Version | Status |
 |---|---|
-| `v5.1.0` | Active (Current Release) |
-| `< v5.1.0` | Unsupported (Legacy 32-bit IDs / pre-ratchet) |
+| `v5.1.11` | Active (Current Release) |
+| `< v5.1.11` | Unsupported |
 
-## Implemented Protections in v5.1.0
-- **Open-Source Rust Core (`libdesertcomm_v3.so`)**: Compiled from `desertcomm-v3` (`cargo test -p blind-crypto -p dtn-router`); legacy proprietary binaries removed.
-- **128-Bit Key-Bound Identity & Pinning**: `DC-{32hex}` derived from `BLAKE3(Ed25519 || X25519)` with strict verification on QR scan and every message (`MSG2|v5`).
-- **1-to-1 Hybrid Post-Quantum Double Ratchet (`PQR2:`)**: `ML-KEM-768 + X25519`, encrypted 36-byte headers, zero cleartext sender tags, synchronous Keystore AES-GCM persistence verified before sending.
-- **Group Sender-Key Ratchet (`GRP2:`)**: Per-sender random `BLAKE3` chains (Forward Secrecy), encrypted headers, verify-before-commit, 1-to-1 `GRP_SK|` distribution, and manual Epoch key rotation.
-- **Transport Hardening**: Fail-closed Embedded Tor (blocks both WebSockets and `postRaw` HTTP), `wss://`-only custom relays, Nostr event envelope validation, and 160-byte identity-bound `Ed25519`-signed BLE L2CAP handshakes.
-- **Local Storage Hardening**: Android Keystore `AES-GCM` encryption (with AAD) for PQ sessions, group keys, and group ratchet chains; `FLAG_SECURE` enabled by default; allowlisted, size-capped encrypted backups; persistent disappearing message deletion.
+## Implemented Protections in v5.1.11
+- **Open-Source Rust Core (`libdesertcomm_v3.so`)**: Compiled from `desertcomm-v3` (`cargo test -p blind-crypto -p dtn-router`) with `OsRng` for DTN nonces, `zeroize::Zeroizing` on FFI key buffers, per-session bounded BLE ephemeral key map (`bleComputeSharedKeyFor`), and `was_contributory()` checks across all X25519 Diffie-Hellman operations (including `PqRatchetSession::init_sender`, `hybrid_pq_initiate`, `hybrid_pq_respond`, and `dh_ratchet_step`).
+- **128-Bit Key-Bound Identity & Safety Numbers**: `DC-{32hex}` derived from `BLAKE3(Ed25519 || X25519)` with strict verification on QR scan and every message (`MSG2|v5`). Safety number verification requires a matching `verified_fp_*` fingerprint (and restores verified fingerprints safely from backups).
+- **1-to-1 Hybrid Post-Quantum Double Ratchet (`PQR2:`)**: `ML-KEM-768 + X25519`, atomic verify-before-commit decrypt, encrypted 36-byte headers, zero cleartext sender tags, and synchronous Keystore AES-GCM persistence with `pq_sess|<peerTag>` AAD.
+- **Group Sender-Key Ratchet (`GRP2:`)**: Ed25519-signed Admin rosters bound to `keyHashB64` and monotonic `epoch` (`1..1,000,000`), verify-before-consume skipped keys, 1-to-1 `GRP_SK|` distribution, and manual Epoch key rotation.
+- **Transport & Call Hardening**: Fail-closed Embedded Tor (decoupled from local DNS `safeDns` to prevent DNS leaks and support `.onion`), non-exported broadcast receivers (`ContextCompat.RECEIVER_NOT_EXPORTED`), `usesCleartextTraffic="false"`, native `k256` Schnorr Nostr event signing/verification, no silent fallback to public `ntfy.sh`, saved-peer gating on auto-downloads / WebRTC offers / BLE DTN flushes, `isChannelOpen` guard on live PTT, optional `TURN Relay-Only` call mode, and `coturn` `--denied-peer-ip` SSRF blocking in `sada-server/docker-compose.yml`.
+- **Local Storage & App Lock Hardening**: Android Keystore `AES-GCM` with strict AAD (one-time legacy migration, no plaintext fallback), monotonic `elapsedRealtime()` + `BOOT_COUNT` PIN lockout resistant to clock changes and reboots, masked PIN & backup password fields, private lock-screen notifications when locked, `FLAG_SECURE`, explicit cloud-backup/D2D exclusion, allowlisted backups excluding PIN hashes, and in-memory decryption/playback for `VOICE:`, `PTT:`, `HDVOICE`, and `HDIMG`.
 
-## Planned for v5.1 (Not Yet Implemented)
-- Full `OpenMLS` authenticated group membership management.
-- `SQLCipher` encrypted database storage migration.
-- Independent third-party formal cryptographic audit and reproducible CI builds.
+## Known Architectural Limits & Planned for v6.0
+- **Metadata Privacy (`v6.0` Wire Protocol)**: Rotating BLE advertisement beacons (replacing static `myId.take(11)`), rotating Nostr `#p` subscription tags, per-step `hdr_key` rotation and header MAC tag in `PQR3:`.
+- **Database & Group Protocol (`v6.0`)**: `SQLCipher` database migration and full `OpenMLS` authenticated group membership.
+- **Assurance**: Reproducible CI builds (GitHub Actions / F-Droid) and an independent third-party cryptographic audit.
 
-> **Disclosure:** Farlo v5.1.0 has undergone iterative static code reviews and live device testing, but has **not** yet completed a formal independent third-party cryptographic audit. Do not rely on it where physical safety depends on formally audited software.
+> **Disclosure:** Farlo `v5.1.11` has undergone iterative static security audits and live device testing, but has **not** yet completed a formal independent third-party cryptographic audit.
 
 ## Reporting a Vulnerability
 Please report security issues privately via GitHub Security Advisories on `mohamd420/farlo-messenger` before public disclosure.
