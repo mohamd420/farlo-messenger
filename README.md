@@ -1,4 +1,4 @@
-# Farlo Messenger (v5.2.0)
+# Farlo Messenger (v5.2.1)
 
 [![Farlo CI](https://github.com/mohamd420/farlo-messenger/actions/workflows/ci.yml/badge.svg)](https://github.com/mohamd420/farlo-messenger/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/mohamd420/farlo-messenger)](https://github.com/mohamd420/farlo-messenger/releases/latest)
@@ -6,7 +6,7 @@
 
 **Farlo** is a 100% open-source (`GPL-3.0`), self-contained Android + Rust end-to-end encrypted messenger designed to work both **globally over Nostr relays (with optional fail-closed Embedded Tor)** and **completely off-grid via Bluetooth LE (L2CAP) + Wi-Fi Direct + Blind-Hop DTN** — with zero central servers and zero Google Play Services dependencies.
 
-## Key Security & Architecture Highlights (v5.2.0)
+## Key Security & Architecture Highlights (v5.2.1)
 - **100% Open-Source Rust Cryptography (`libdesertcomm_v3.so`)**: Built and stripped (`strip = true`, `lto = "thin"`) directly from `desertcomm-v3` with `OsRng`, `zeroize::Zeroizing`, and `was_contributory()` checks across all X25519 Diffie-Hellman steps.
 - **128-Bit Key-Bound Identities & Safety Numbers**: `DC-{32hex}` IDs cryptographically derived from `BLAKE3(Ed25519 || X25519)` with strict key pinning on QR scan/import and fingerprint-bound Safety Number verification.
 - **Hybrid Post-Quantum 1-to-1 E2EE (`PQR2:`)**: `ML-KEM-768 + X25519` atomic verify-before-commit Double Ratchet with encrypted 36-byte headers, zero cleartext sender tags, and Keystore `AES-GCM` AAD persistence.

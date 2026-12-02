@@ -221,7 +221,7 @@ class MainActivity : ComponentActivity() {
                                             TextButton(onClick = {
                                                 runCatching {
                                                     val prompt = android.hardware.biometrics.BiometricPrompt.Builder(this@MainActivity)
-                                                        .setTitle("فتح فارلو بالبصمة")
+                                                        .setTitle(SadaStrings.tr("فتح فارلو بالبصمة", "Unlock Farlo with Biometrics"))
                                                         .setNegativeButton("إلغاء", mainExecutor) { _, _ -> }
                                                         .build()
                                                     prompt.authenticate(
@@ -351,12 +351,12 @@ fun ChatApp(
                 EncryptedBackupManager.restoreEncryptedBackup(context, uri, backupRestorePassword)
                     .onSuccess { cnt ->
                         android.os.Handler(android.os.Looper.getMainLooper()).post {
-                            android.widget.Toast.makeText(context, "تمت الاستعادة بنجاح ($cnt عنصر) — أعد فتح التطبيق", android.widget.Toast.LENGTH_LONG).show()
+                            android.widget.Toast.makeText(context, SadaStrings.tr("تمت الاستعادة بنجاح ($cnt عنصر) — أعد فتح التطبيق", "Restored $cnt items — restart app"), android.widget.Toast.LENGTH_LONG).show()
                         }
                     }
                     .onFailure { err ->
                         android.os.Handler(android.os.Looper.getMainLooper()).post {
-                            android.widget.Toast.makeText(context, "فشلت الاستعادة: ${err.message}", android.widget.Toast.LENGTH_LONG).show()
+                            android.widget.Toast.makeText(context, SadaStrings.tr("فشلت الاستعادة: ${err.message}", "Restore failed: ${err.message}"), android.widget.Toast.LENGTH_LONG).show()
                         }
                     }
             }.start()
@@ -485,7 +485,7 @@ fun ChatApp(
             val gid = ChatRepository.joinGroupFromCode(context, rawIn)
             if (gid != null) {
                 if (gid.isNotBlank()) { activeChatId = gid }
-                BleManager.setStatus("تم الانضمام للمجموعة بنجاح")
+                BleManager.setStatus(SadaStrings.tr("تم الانضمام للمجموعة بنجاح", "Joined group successfully"))
                 return@hqr true
             }
             return@hqr false
@@ -507,7 +507,7 @@ fun ChatApp(
             }
             ChatRepository.savePeer(context, clean)
             activeChatId = clean
-            BleManager.setStatus("تمت إضافة $clean عبر QR بنجاح")
+            BleManager.setStatus(SadaStrings.tr("تمت إضافة $clean عبر QR بنجاح", "Added $clean via QR"))
             return@hqr true
         } else {
             val msg = com.desertcomm.ui.SadaStrings.tr("رمز QR غير تابع لـ Farlo", "Invalid Farlo QR code")
@@ -542,7 +542,7 @@ fun ChatApp(
         val chat = activeChatId ?: return@rememberLauncherForActivityResult
         if (uri == null) return@rememberLauncherForActivityResult
         if (!isOnlineUnlimited) {
-            android.widget.Toast.makeText(context, "إرسال الملفات والفيديو يتطلب تفعيل وضع الإنترنت", android.widget.Toast.LENGTH_LONG).show()
+            android.widget.Toast.makeText(context, SadaStrings.tr("إرسال الملفات والفيديو يتطلب تفعيل وضع الإنترنت", "Sending files/video requires Online mode"), android.widget.Toast.LENGTH_LONG).show()
             return@rememberLauncherForActivityResult
         }
         Thread {
@@ -558,7 +558,7 @@ fun ChatApp(
                 val maxMediaBytes = 14 * 1024 * 1024
                 if (sizeBytes > maxMediaBytes.toLong()) {
                     android.os.Handler(android.os.Looper.getMainLooper()).post {
-                        android.widget.Toast.makeText(context, "حجم الملف أكبر من الحد المسموح (14 MB)", android.widget.Toast.LENGTH_LONG).show()
+                        android.widget.Toast.makeText(context, SadaStrings.tr("حجم الملف أكبر من الحد المسموح (14 MB)", "File exceeds 14 MB limit"), android.widget.Toast.LENGTH_LONG).show()
                     }
                     return@runCatching
                 }
@@ -572,21 +572,21 @@ fun ChatApp(
                         total += n
                         if (total > maxMediaBytes) {
                             android.os.Handler(android.os.Looper.getMainLooper()).post {
-                                android.widget.Toast.makeText(context, "حجم الملف أكبر من الحد المسموح (14 MB)", android.widget.Toast.LENGTH_LONG).show()
+                                android.widget.Toast.makeText(context, SadaStrings.tr("حجم الملف أكبر من الحد المسموح (14 MB)", "File exceeds 14 MB limit"), android.widget.Toast.LENGTH_LONG).show()
                             }
                             return@runCatching
                         }
                         baos.write(buf, 0, n)
                     }
                     baos.toByteArray()
-                } ?: error("تعذر قراءة الملف")
+                } ?: error(SadaStrings.tr("تعذر قراءة الملف", "Could not read file"))
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    android.widget.Toast.makeText(context, "جاري تشفير ورفع: $fileName", android.widget.Toast.LENGTH_SHORT).show()
+                    android.widget.Toast.makeText(context, SadaStrings.tr("جاري تشفير ورفع: $fileName", "Encrypting & uploading: $fileName"), android.widget.Toast.LENGTH_SHORT).show()
                 }
                 ChatRepository.sendOnlineEncryptedMedia(context, chat, kind, bytes, fileName, sendMode)
             }.onFailure { err ->
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    android.widget.Toast.makeText(context, "فشل إرسال الملف: ${err.message}", android.widget.Toast.LENGTH_LONG).show()
+                    android.widget.Toast.makeText(context, SadaStrings.tr("فشل إرسال الملف: ${err.message}", "File send failed: ${err.message}"), android.widget.Toast.LENGTH_LONG).show()
                 }
             }
         }.start()
@@ -603,7 +603,7 @@ fun ChatApp(
     ) { results ->
         permissionsGranted = results.values.all { it }
         if (permissionsGranted) startFgService(isTacticalMode)
-        else BleManager.setStatus("يرجى منح صلاحيات البلوتوث والميكروفون")
+        else BleManager.setStatus(SadaStrings.tr("يرجى منح صلاحيات البلوتوث والميكروفون", "Please grant Bluetooth & Mic permissions"))
     }
 
     LaunchedEffect(Unit) {
@@ -616,7 +616,7 @@ fun ChatApp(
     }
 
     val isSecure = bleState == BleState.CONNECTED_SECURE && ChatRepository.sessionKey != null
-    val displayStatus = packetProgress?.let { (s, t) -> "جاري الإرسال $s/$t..." } ?: bleStatusText
+    val displayStatus = packetProgress?.let { (s, t) -> SadaStrings.tr("جاري الإرسال $s/$t...", "Sending $s/$t...") } ?: bleStatusText
     val allChatIds = (groups.keys + savedPeers + peers.map { it.id } + conversations.keys).distinct()
 
     // ===================== الحوارات (Dialogs) =====================
@@ -825,7 +825,7 @@ fun ChatApp(
                         HardwareKeystore.setAppLockPin(context, newPinInput)
                         appLockEnabled = true
                         showSetPinDialog = false
-                        BleManager.setStatus("تم تفعيل قفل التطبيق بنجاح")
+                        BleManager.setStatus(SadaStrings.tr("تم تفعيل قفل التطبيق بنجاح", "App Lock enabled"))
                     }
                 }) { Text(SadaStrings.tr("حفظ", "Save")) }
             },
@@ -869,7 +869,7 @@ fun ChatApp(
                         HardwareKeystore.setAppLockPin(context, null)
                         appLockEnabled = false
                         showDisablePinDialog = false
-                        BleManager.setStatus("تم إيقاف قفل التطبيق")
+                        BleManager.setStatus(SadaStrings.tr("تم إيقاف قفل التطبيق", "App Lock disabled"))
                     } else {
                         HardwareKeystore.recordPinFailure(context)
                         disablePinErr = true
@@ -1143,7 +1143,7 @@ fun ChatApp(
                 Button(onClick = {
                     val cm = context.getSystemService(ClipboardManager::class.java)
                     cm?.setPrimaryClip(ClipData.newPlainText("DesertCommID", code))
-                    BleManager.setStatus("تم نسخ كودك الفريد")
+                    BleManager.setStatus(SadaStrings.tr("تم نسخ كودك الفريد", "Copied your Farlo ID"))
                     showMyQrDialog = false
                 }) { Text(SadaStrings.tr("نسخ الكود", "Copy Code")) }
             },
@@ -1291,7 +1291,7 @@ fun ChatApp(
                                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable {
                                     val cm = context.getSystemService(ClipboardManager::class.java)
                                     cm?.setPrimaryClip(ClipData.newPlainText("Message", msg.text))
-                                    BleManager.setStatus("تم نسخ الرسالة")
+                                    BleManager.setStatus(SadaStrings.tr("تم نسخ الرسالة", "Message copied"))
                                     selectedMsg = null
                                 }.padding(6.dp)) {
                                     Icon(Icons.Filled.ContentCopy, contentDescription = "نسخ")
@@ -1343,7 +1343,7 @@ fun ChatApp(
                                     .fillMaxWidth()
                                     .clickable {
                                         ChatRepository.forwardMessage(context, destId, contentToForward, sendMode)
-                                        BleManager.setStatus("تمت إعادة التوجيه إلى ${nicknames[destId] ?: destId}")
+                                        BleManager.setStatus(SadaStrings.tr("تمت إعادة التوجيه إلى ${nicknames[destId] ?: destId}", "Forwarded to ${nicknames[destId] ?: destId}"))
                                         forwardMsgContent = null
                                     }
                                     .padding(vertical = 10.dp, horizontal = 4.dp),
@@ -1448,12 +1448,12 @@ fun ChatApp(
             onToggleVerify = {
                 SafetyNumberHelper.setPeerVerified(context, targetChat, !snInfo.isVerified)
                 safetyRefreshTick++
-                android.widget.Toast.makeText(context, if (!snInfo.isVerified) "تم توثيق $targetName ✓" else "تم إلغاء التوثيق", android.widget.Toast.LENGTH_SHORT).show()
+                android.widget.Toast.makeText(context, if (!snInfo.isVerified) SadaStrings.tr("تم توثيق $targetName ✓", "Verified $targetName ✓") else SadaStrings.tr("تم إلغاء التوثيق", "Verification removed"), android.widget.Toast.LENGTH_SHORT).show()
             },
             onCopy = {
                 val cm = context.getSystemService(ClipboardManager::class.java)
                 cm?.setPrimaryClip(ClipData.newPlainText("SafetyNumber", snInfo.formattedDigits))
-                android.widget.Toast.makeText(context, "تم نسخ رقم الأمان", android.widget.Toast.LENGTH_SHORT).show()
+                android.widget.Toast.makeText(context, SadaStrings.tr("تم نسخ رقم الأمان", "Safety number copied"), android.widget.Toast.LENGTH_SHORT).show()
             },
             onDismiss = { showSafetyDialog = false }
         )
@@ -1584,7 +1584,7 @@ fun ChatApp(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        if (isOnlineUnlimited) "إرسال بدقة عالية HD (مشفر)" else "إرسال مضغوط للراديو",
+                        if (isOnlineUnlimited) SadaStrings.tr("إرسال بدقة عالية HD (مشفر)", "Send HD (Encrypted)") else SadaStrings.tr("إرسال مضغوط للراديو", "Send Compressed (Off-Grid)"),
                         color = Color.White.copy(alpha = 0.85f),
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -1643,16 +1643,16 @@ fun ChatApp(
             val q = searchQuery.trim()
             val pName = peerProfileNames[id.uppercase()]
             q.isEmpty() || id.contains(q, ignoreCase = true) || (nicknames[id]?.contains(q, ignoreCase = true) == true) || (pName?.contains(q, ignoreCase = true) == true)
-        }
+        }.sortedWith(
+            compareByDescending<String> { chatLastActivity[it] ?: 0L }
+                .thenByDescending { conversations[it]?.lastOrNull()?.timeText ?: "" }
+        )
         val contactsList = savedPeers.filter { id ->
             if (id.startsWith("GRP-")) return@filter false
             val q = searchQuery.trim()
             val pName = peerProfileNames[id.uppercase()]
             q.isEmpty() || id.contains(q, ignoreCase = true) || (nicknames[id]?.contains(q, ignoreCase = true) == true) || (pName?.contains(q, ignoreCase = true) == true)
-        }.sortedBy { (nicknames[it] ?: peerProfileNames[it.uppercase()] ?: it).lowercase() }.sortedWith(
-            compareByDescending<String> { chatLastActivity[it] ?: 0L }
-                .thenByDescending { conversations[it]?.lastOrNull()?.timeText ?: "" }
-        )
+        }.sortedBy { (nicknames[it] ?: peerProfileNames[it.uppercase()] ?: it).lowercase() }
 
         Scaffold(
             modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),
@@ -1867,7 +1867,7 @@ fun ChatApp(
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text(
-                                        displayName + if (isBlocked) " (محظور)" else "",
+                                        displayName + if (isBlocked) SadaStrings.tr(" (محظور)", " (Blocked)") else "",
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -1997,7 +1997,7 @@ fun ChatApp(
                                     )
                                 }
                                 DropdownMenuItem(
-                                    text = { Text(if (showModeBar) "إخفاء أوضاع الإرسال" else "أوضاع الإرسال (BLE / NTN / 8-FSK)") },
+                                    text = { Text(if (showModeBar) SadaStrings.tr("إخفاء أوضاع الإرسال", "Hide Transport Modes") else SadaStrings.tr("أوضاع الإرسال (BLE / NTN / 8-FSK)", "Transport Modes (BLE / NTN / 8-FSK)")) },
                                     onClick = { showChatMenu = false; showModeBar = !showModeBar }
                                 )
                                 DropdownMenuItem(
@@ -2028,7 +2028,7 @@ fun ChatApp(
                                 )
                                 val isBlockedNow = blockedPeers.contains(currentChat.uppercase())
                                 DropdownMenuItem(
-                                    text = { Text(if (isBlockedNow) "فك حظر الرقم" else "حظر الرقم") },
+                                    text = { Text(if (isBlockedNow) SadaStrings.tr("فك حظر الرقم", "Unblock Contact") else SadaStrings.tr("حظر الرقم", "Block Contact")) },
                                     onClick = {
                                         showChatMenu = false
                                         ChatRepository.setBlocked(context, currentChat, !isBlockedNow)
@@ -2104,17 +2104,17 @@ fun ChatApp(
                                                         .onFailure {
                                                             val cm = context.getSystemService(ClipboardManager::class.java)
                                                             cm?.setPrimaryClip(ClipData.newPlainText("GPS", coords))
-                                                            BleManager.setStatus("تم نسخ الإحداثيات: $coords")
+                                                            BleManager.setStatus(SadaStrings.tr("تم نسخ الإحداثيات: $coords", "Coordinates copied: $coords"))
                                                         }
                                                 }
                                             }
                                     msg.text.startsWith("PTT:") -> {
                                                 VoiceNoteManager.togglePlayBase64(context, msg.uid, msg.text.removePrefix("PTT:"))
-                                                    .onFailure { BleManager.setStatus("تعذر تشغيل اللاسلكي") }
+                                                    .onFailure { BleManager.setStatus(SadaStrings.tr("تعذر تشغيل اللاسلكي", "Could not play PTT audio")) }
                                             }
                                     msg.text.startsWith("VOICE:") -> {
                                                 VoiceNoteManager.togglePlayBase64(context, msg.uid, msg.text.removePrefix("VOICE:"))
-                                                    .onFailure { BleManager.setStatus("تعذر تشغيل الصوت") }
+                                                    .onFailure { BleManager.setStatus(SadaStrings.tr("تعذر تشغيل الصوت", "Could not play audio")) }
                                             }
                                         }
                                     },
@@ -2184,11 +2184,11 @@ fun ChatApp(
                                             positionMs = pos,
                                             durationMs = dur,
                                             speed = voicePlayback.speed,
-                                            labelWhenIdle = "📻 بث لاسلكي فوري",
+                                            labelWhenIdle = SadaStrings.tr("📻 بث لاسلكي فوري", "📻 Live PTT"),
                                             isMe = msg.isMe,
                                             onTogglePlay = {
                                                 VoiceNoteManager.togglePlayBase64(context, msg.uid, msg.text.removePrefix("PTT:"))
-                                                    .onFailure { BleManager.setStatus("تعذر تشغيل اللاسلكي") }
+                                                    .onFailure { BleManager.setStatus(SadaStrings.tr("تعذر تشغيل اللاسلكي", "Could not play PTT audio")) }
                                             },
                                             onSeekMs = { ms -> VoiceNoteManager.seekTo(ms) },
                                             onCycleSpeed = { VoiceNoteManager.cycleSpeed() }
@@ -2212,11 +2212,11 @@ fun ChatApp(
                                             positionMs = pos,
                                             durationMs = dur,
                                             speed = voicePlayback.speed,
-                                            labelWhenIdle = "بصمة صوتية مشفرة",
+                                            labelWhenIdle = SadaStrings.tr("بصمة صوتية مشفرة", "Encrypted Voice Note"),
                                             isMe = msg.isMe,
                                             onTogglePlay = {
                                                 VoiceNoteManager.togglePlayBase64(context, msg.uid, msg.text.removePrefix("VOICE:"))
-                                                    .onFailure { BleManager.setStatus("تعذر تشغيل الصوت") }
+                                                    .onFailure { BleManager.setStatus(SadaStrings.tr("تعذر تشغيل الصوت", "Could not play audio")) }
                                             },
                                             onSeekMs = { ms -> VoiceNoteManager.seekTo(ms) },
                                             onCycleSpeed = { VoiceNoteManager.cycleSpeed() }
@@ -2231,7 +2231,7 @@ fun ChatApp(
                                     msg.text.startsWith("HDIMG|") || msg.text.startsWith("VIDEO|") || msg.text.startsWith("FILE|") || msg.text.startsWith("HDVOICE|") -> {
                                         val parts = msg.text.split("|")
                                         val kind = parts.getOrNull(0) ?: "FILE"
-                                        val fName = parts.getOrNull(1) ?: "ملف مشفر"
+                                        val fName = parts.getOrNull(1) ?: SadaStrings.tr("ملف مشفر", "Encrypted File")
                                         val fSize = parts.getOrNull(2)?.toLongOrNull() ?: 0L
                                         val dlUrl = parts.getOrNull(3) ?: ""
                                         val keyB64 = parts.getOrNull(4) ?: ""
@@ -2289,15 +2289,15 @@ fun ChatApp(
                                                 positionMs = pos,
                                                 durationMs = dur,
                                                 speed = voicePlayback.speed,
-                                                labelWhenIdle = "صوت HD • $sizeLabel",
+                                                labelWhenIdle = SadaStrings.tr("صوت HD • $sizeLabel", "HD Voice • $sizeLabel"),
                                                 isMe = msg.isMe,
                                                 onTogglePlay = {
                                                     val vBytes = com.desertcomm.core.EncryptedMediaTransfer.decryptVaultBytes(context, keyB64)
                                                     if (vBytes != null) {
                                                         VoiceNoteManager.togglePlayBytes(msg.uid, vBytes)
-                                                            .onFailure { BleManager.setStatus("تعذر تشغيل الصوت") }
+                                                            .onFailure { BleManager.setStatus(SadaStrings.tr("تعذر تشغيل الصوت", "Could not play audio")) }
                                                     } else {
-                                                        BleManager.setStatus("تعذر فك تشفير الصوت")
+                                                        BleManager.setStatus(SadaStrings.tr("تعذر فك تشفير الصوت", "Could not decrypt audio"))
                                                     }
                                                 },
                                                 onSeekMs = { ms -> VoiceNoteManager.seekTo(ms) },
@@ -2317,7 +2317,7 @@ fun ChatApp(
                                                         onClick = {
                                                             ChatRepository.downloadMediaForMessage(context, msg.uid, fName, dlUrl, keyB64) { readyFile ->
                                                                 localFile = readyFile
-                                                                BleManager.setStatus("تم فك تشفير الملف: $fName")
+                                                                BleManager.setStatus(SadaStrings.tr("تم فك تشفير الملف: $fName", "Decrypted file: $fName"))
                                                             }
                                                         },
                                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
@@ -2410,7 +2410,7 @@ fun ChatApp(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(Color.Red))
                             Text(
-                                String.format(java.util.Locale.US, "جاري التسجيل  %02d:%02d / %s", mm, ss, maxLabel),
+                                String.format(java.util.Locale.US, SadaStrings.tr("جاري التسجيل  %02d:%02d / %s", "Recording  %02d:%02d / %s"), mm, ss, maxLabel),
                                 fontWeight = FontWeight.Bold,
                                 color = Color.Red,
                                 style = MaterialTheme.typography.bodyMedium
@@ -2451,10 +2451,10 @@ fun ChatApp(
                                         LocationHelper.getBestLastKnownLocation(context)
                                             .onSuccess { (lat, lon) ->
                                                 ChatRepository.sendLocation(context, currentChat, lat, lon, sendMode)
-                                                android.widget.Toast.makeText(context, "تم إرسال موقعك الجغرافي مشفراً", android.widget.Toast.LENGTH_SHORT).show()
+                                                android.widget.Toast.makeText(context, SadaStrings.tr("تم إرسال موقعك الجغرافي مشفراً", "Encrypted location sent"), android.widget.Toast.LENGTH_SHORT).show()
                                             }
                                             .onFailure { err ->
-                                                android.widget.Toast.makeText(context, err.message ?: "تعذر تحديد الموقع", android.widget.Toast.LENGTH_SHORT).show()
+                                                android.widget.Toast.makeText(context, err.message ?: SadaStrings.tr("تعذر تحديد الموقع", "Could not get location"), android.widget.Toast.LENGTH_SHORT).show()
                                             }
                                     },
                                     modifier = Modifier.size(50.dp).clip(CircleShape).background(Color(0xFF2E7D32))
@@ -2477,7 +2477,7 @@ fun ChatApp(
                                     onClick = {
                                         showAttachMenu = false
                                         if (!isOnlineUnlimited) {
-                                            android.widget.Toast.makeText(context, "المكالمة الصوتية تتطلب اتصال إنترنت — استخدم اللاسلكي أوفلاين", android.widget.Toast.LENGTH_LONG).show()
+                                            android.widget.Toast.makeText(context, SadaStrings.tr("المكالمة الصوتية تتطلب اتصال إنترنت — استخدم اللاسلكي أوفلاين", "Voice calls require internet — use PTT off-grid"), android.widget.Toast.LENGTH_LONG).show()
                                         } else {
                                             SadaCallManager.startOutgoingCall(context, currentChat, nicknames[currentChat] ?: currentChat, sendMode)
                                         }
@@ -2601,7 +2601,7 @@ fun ChatApp(
                                 Text(String.format("0:%02d", recordSeconds), fontWeight = FontWeight.Bold, color = Color.Red)
                             }
                             Text(
-                                if (recordCancelled) "إلغاء التسجيل..." else "اسحب أفقياً للإلغاء",
+                                if (recordCancelled) SadaStrings.tr("إلغاء التسجيل...", "Cancelling...") else SadaStrings.tr("اسحب أفقياً للإلغاء", "Slide to cancel"),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.outline
                             )
@@ -2665,12 +2665,12 @@ fun ChatApp(
                                             if (bytes != null && bytes.size > 200) {
                                                 if (isOnlineUnlimited && bytes.size > 10_000) {
                                                     ChatRepository.sendOnlineEncryptedMedia(context, currentChat, "HDVOICE", bytes, "voice_${System.currentTimeMillis()}.m4a", sendMode)
-                                                    android.widget.Toast.makeText(context, "جاري إرسال الرسالة الصوتية...", android.widget.Toast.LENGTH_SHORT).show()
+                                                    android.widget.Toast.makeText(context, SadaStrings.tr("جاري إرسال الرسالة الصوتية...", "Sending voice note..."), android.widget.Toast.LENGTH_SHORT).show()
                                                 } else {
                                                     ChatRepository.sendVoiceNote(context, currentChat, bytes, sendMode)
                                                 }
                                             } else {
-                                                android.widget.Toast.makeText(context, "التسجيل قصير جداً أو فارغ", android.widget.Toast.LENGTH_SHORT).show()
+                                                android.widget.Toast.makeText(context, SadaStrings.tr("التسجيل قصير جداً أو فارغ", "Recording too short or empty"), android.widget.Toast.LENGTH_SHORT).show()
                                             }
                                         },
                                         modifier = Modifier.size(48.dp).clip(CircleShape).background(Color(0xFF2E7D32))
@@ -2686,7 +2686,7 @@ fun ChatApp(
                                         VoiceNoteManager.startRecording(context, isOnlineUnlimited = isOnlineUnlimited)
                                             .onSuccess { isRecording = true }
                                             .onFailure {
-                                                android.widget.Toast.makeText(context, "امنح صلاحية الميكروفون للتسجيل", android.widget.Toast.LENGTH_LONG).show()
+                                                android.widget.Toast.makeText(context, SadaStrings.tr("امنح صلاحية الميكروفون للتسجيل", "Grant microphone permission to record"), android.widget.Toast.LENGTH_LONG).show()
                                             }
                                     },
                                     shape = CircleShape,

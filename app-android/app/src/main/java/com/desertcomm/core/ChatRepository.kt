@@ -115,8 +115,7 @@ object ChatRepository {
         if (raw.size != 160) return null
         val hsHash = java.security.MessageDigest.getInstance("SHA-256").digest(raw).joinToString("") { "%02x".format(it) }
         synchronized(seenBleHandshakes) {
-            if (!seenBleHandshakes.add(hsHash)) return null
-            if (seenBleHandshakes.size > 256) seenBleHandshakes.iterator().let { if (it.hasNext()) { it.next(); it.remove() } }
+            if (seenBleHandshakes.contains(hsHash)) return null
         }
         val ephPub = raw.copyOfRange(0, 32)
         val peerXPub = raw.copyOfRange(32, 64)
@@ -135,6 +134,10 @@ object ChatRepository {
         if (pinnedEdB64 != null) {
             val pinnedEd = runCatching { Base64.decode(pinnedEdB64, Base64.NO_WRAP) }.getOrNull()
             if (pinnedEd == null || !pinnedEd.contentEquals(peerEdPub)) return null
+        }
+        synchronized(seenBleHandshakes) {
+            if (!seenBleHandshakes.add(hsHash)) return null
+            if (seenBleHandshakes.size > 256) seenBleHandshakes.iterator().let { if (it.hasNext()) { it.next(); it.remove() } }
         }
         lastVerifiedBlePeerId = derivedId
         return ephPub
@@ -665,7 +668,8 @@ object ChatRepository {
                                         }
                                         val senderLabel = resolveDisplayName(sender)
                                         if (body.startsWith("PTT_LIVE|")) { if (!HardwareKeystore.isMuted(appContext) && isUiInForeground) { mainHandler.post { com.desertcomm.p2p.SadaCallManager.onIncomingPttLive(appContext, matchedGroupId, bundleUid, body) } }; return }
-                            val displayBody = if (body.startsWith("VOICE:") || body.startsWith("IMG:")) body else "$senderLabel:\n$body"
+                            val isMediaPayload = body.startsWith("VOICE:") || body.startsWith("IMG:") || body.startsWith("HDIMG|") || body.startsWith("HDVOICE|") || body.startsWith("VIDEO|") || body.startsWith("FILE|") || body.startsWith("PTT:") || body.startsWith("LOC:")
+                            val displayBody = if (isMediaPayload) body else "$senderLabel:\n$body"
                                         if (_conversations.value[matchedGroupId]?.any { it.uid == signedMsgUid } == true) return
                                         appendMessage(matchedGroupId, ChatMessage(displayBody, isMe = false, timeText = nowTime(), statusBadge = if (hops > 0) "↻$hops" else "", uid = signedMsgUid, expiresAtMs = computeExpiryMs(body)))
                                         scheduleAutoDeleteIfExpiring(matchedGroupId, signedMsgUid, body, isMe = false)

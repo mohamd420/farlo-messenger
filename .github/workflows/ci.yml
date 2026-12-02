@@ -1,11 +1,20 @@
 name: Farlo CI (Rust & Android)
 
+permissions:
+  contents: read
+
 on:
   workflow_dispatch:
   push:
     branches: [ main ]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
   pull_request:
     branches: [ main ]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
 
 jobs:
   rust-tests:

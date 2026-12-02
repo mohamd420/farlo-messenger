@@ -162,8 +162,8 @@ object SadaCallManager {
             }
             val pi = PendingIntent.getActivity(appContext, 4402, openIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(appContext, CALL_NOTIF_CHANNEL) else Notification.Builder(appContext)
-            val notif = b.setContentTitle("مكالمة مشفّرة واردة • فارلو")
-                .setContentText(if (locked) "مكالمة واردة" else "$callerName يتصل بك الآن")
+            val notif = b.setContentTitle(com.desertcomm.ui.SadaStrings.tr("مكالمة مشفّرة واردة • فارلو", "Encrypted Incoming Call • Farlo"))
+                .setContentText(if (locked) com.desertcomm.ui.SadaStrings.tr("مكالمة واردة", "Incoming call") else com.desertcomm.ui.SadaStrings.tr("$callerName يتصل بك الآن", "$callerName is calling you"))
                 .setVisibility(if (locked) Notification.VISIBILITY_PRIVATE else Notification.VISIBILITY_PUBLIC)
                 .setSmallIcon(android.R.drawable.sym_call_incoming)
                 .setCategory(Notification.CATEGORY_CALL)
@@ -245,13 +245,17 @@ object SadaCallManager {
             }
             override fun onIceConnectionReceivingChange(b: Boolean) {}
             override fun onIceGatheringChange(s: PeerConnection.IceGatheringState?) {}
-            override fun onIceCandidate(c: IceCandidate?) { /* bundled inside SDP after ICE gather */ }
+            override fun onIceCandidate(c: IceCandidate?) {
+                if (c == null) return
+                val b64 = Base64.encodeToString(c.sdp.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+                ChatRepository.sendMessage(appContext, peerId, "WEBRTC_ICE|$cid|${c.sdpMid ?: "0"}|${c.sdpMLineIndex}|$b64", sendMode)
+            }
             override fun onIceCandidatesRemoved(c: Array<out IceCandidate>?) {}
             override fun onAddStream(s: MediaStream?) {}
             override fun onRemoveStream(s: MediaStream?) {}
             override fun onDataChannel(d: DataChannel?) {}
             override fun onRenegotiationNeeded() {}
-            override fun onAddTrack(r: RtpReceiver?, streams: Array<out MediaStream>?) { (r?.track() as? AudioTrack)?.setEnabled(true); mainHandler.post { _state.value = _state.value.copy(statusText = "وصل مسار الصوت 🔊") } }
+            override fun onAddTrack(r: RtpReceiver?, streams: Array<out MediaStream>?) { (r?.track() as? AudioTrack)?.setEnabled(true); mainHandler.post { _state.value = _state.value.copy(statusText = com.desertcomm.ui.SadaStrings.tr("وصل مسار الصوت 🔊", "Audio connected 🔊")) } }
         }) ?: error("فشل تهيئة WebRTC")
 
         val audioConstraints = MediaConstraints().apply {
@@ -294,6 +298,10 @@ object SadaCallManager {
     fun startOutgoingCall(context: Context, peerId: String, peerName: String, sendMode: SendTransportMode) {
         if (_state.value.phase != CallPhase.IDLE) return
         val appCtx = context.applicationContext
+        if (com.desertcomm.security.HardwareKeystore.isTorProxyEnabled(appCtx)) {
+            mainHandler.post { Toast.makeText(appCtx, com.desertcomm.ui.SadaStrings.tr("المكالمات الصوتية معطّلة أثناء تفعيل Tor لحماية عنوان IP الخاص بك", "Voice calls are disabled while Tor is active to protect your IP"), Toast.LENGTH_LONG).show() }
+            return
+        }
         val cid = UUID.randomUUID().toString().replace("-", "").take(10)
         remoteDescSet = false
         pendingRemoteIce.clear()
@@ -317,7 +325,7 @@ object SadaCallManager {
                         pc.setLocalDescription(object : SdpObserver {
                             override fun onSetSuccess() {
                                 val nowSec = System.currentTimeMillis() / 1000L
-                                mainHandler.postDelayed({ callExecutor.execute { val fullSdp = peerConnection?.localDescription?.description ?: desc.description; val ts = System.currentTimeMillis() / 1000L; ChatRepository.sendMessage(appCtx, peerId, "WEBRTC_OFFER|$cid|$ts|${gzipB64(fullSdp)}", sendMode); mainHandler.post { _state.value = _state.value.copy(statusText = "تم إرسال الدعوة (${fullSdp.length}B)") } } }, 2200L)
+                                mainHandler.postDelayed({ callExecutor.execute { val fullSdp = peerConnection?.localDescription?.description ?: desc.description; val ts = System.currentTimeMillis() / 1000L; ChatRepository.sendMessage(appCtx, peerId, "WEBRTC_OFFER|$cid|$ts|${gzipB64(fullSdp)}", sendMode); mainHandler.post { _state.value = _state.value.copy(statusText = "تم إرسال الدعوة (${fullSdp.length}B)") } } }, 500L)
                             }
                             override fun onCreateSuccess(p0: SessionDescription?) {}
                             override fun onCreateFailure(p0: String?) {}
@@ -339,6 +347,7 @@ object SadaCallManager {
         val nowSec = System.currentTimeMillis() / 1000L
         when {
             body.startsWith("WEBRTC_OFFER|") -> {
+                if (com.desertcomm.security.HardwareKeystore.isTorProxyEnabled(appCtx)) return
                 val p = body.split("|", limit = 4)
                 if (p.size < 4) return
                 val cid = p[1]
@@ -346,7 +355,7 @@ object SadaCallManager {
                 if (kotlin.math.abs(nowSec - ts) > 45L || isCallEnded(cid)) return
                 if (_state.value.phase != CallPhase.IDLE) return
                 val sdp = runCatching { ungzipB64(p[3]) }.getOrNull() ?: return
-                mainHandler.post { _state.value = _state.value.copy(statusText = "تم استلام SDP بنجاح") }
+                mainHandler.post { _state.value = _state.value.copy(statusText = com.desertcomm.ui.SadaStrings.tr("تم استلام SDP بنجاح", "Call handshake received")) }
                 pendingOfferSdp = sdp
                 remoteDescSet = false
                 pendingRemoteIce.clear()
@@ -360,7 +369,7 @@ object SadaCallManager {
                 val cid = p[1]
                 if (_state.value.phase != CallPhase.OUTGOING || _state.value.callId != cid || !_state.value.peerId.equals(senderId, ignoreCase = true)) return
                 val sdp = runCatching { ungzipB64(p[3]) }.getOrNull() ?: return
-                mainHandler.post { _state.value = _state.value.copy(statusText = "تم استلام SDP بنجاح") }
+                mainHandler.post { _state.value = _state.value.copy(statusText = com.desertcomm.ui.SadaStrings.tr("تم استلام SDP بنجاح", "Call handshake received")) }
                 stopRingTone()
                 callExecutor.execute {
                     peerConnection?.setRemoteDescription(object : SdpObserver {
@@ -437,7 +446,7 @@ object SadaCallManager {
                                 pc.setLocalDescription(object : SdpObserver {
                                     override fun onSetSuccess() {
                                         val nowSec = System.currentTimeMillis() / 1000L
-                                        mainHandler.postDelayed({ callExecutor.execute { val fullSdp = peerConnection?.localDescription?.description ?: desc.description; val ts = System.currentTimeMillis() / 1000L; ChatRepository.sendMessage(appCtx, st.peerId, "WEBRTC_ANSWER|$cid|$ts|${gzipB64(fullSdp)}", sendMode); mainHandler.post { _state.value = _state.value.copy(statusText = "تم إرسال الرد (${fullSdp.length}B)") } } }, 2200L)
+                                        mainHandler.postDelayed({ callExecutor.execute { val fullSdp = peerConnection?.localDescription?.description ?: desc.description; val ts = System.currentTimeMillis() / 1000L; ChatRepository.sendMessage(appCtx, st.peerId, "WEBRTC_ANSWER|$cid|$ts|${gzipB64(fullSdp)}", sendMode); mainHandler.post { _state.value = _state.value.copy(statusText = "تم إرسال الرد (${fullSdp.length}B)") } } }, 500L)
                                     }
                                     override fun onCreateSuccess(p0: SessionDescription?) {}
                                     override fun onCreateFailure(p0: String?) {}
@@ -522,7 +531,7 @@ object SadaCallManager {
         playRadioBeep(ToneGenerator.TONE_PROP_BEEP)
         VoiceNoteManager.startRecording(context, isOnlineUnlimited = false)
             .onSuccess { _pttState.value = _pttState.value.copy(isTransmitting = true) }
-            .onFailure { Toast.makeText(context, "امنح صلاحية الميكروفون", Toast.LENGTH_SHORT).show() }
+            .onFailure { Toast.makeText(context, com.desertcomm.ui.SadaStrings.tr("امنح صلاحية الميكروفون", "Grant microphone permission"), Toast.LENGTH_SHORT).show() }
     }
 
     fun stopPttHoldAndSend(context: Context, peerId: String, sendMode: SendTransportMode) {
@@ -548,7 +557,7 @@ object SadaCallManager {
         playRadioBeep(ToneGenerator.TONE_PROP_ACK)
         _pttState.value = _pttState.value.copy(isReceiving = true)
         VoiceNoteManager.togglePlayBase64(context, uid, p[2])
-        mainHandler.postDelayed({ _pttState.value = _pttState.value.copy(isReceiving = false) }, 3500L)
+        mainHandler.postDelayed({ _pttState.value = _pttState.value.copy(isReceiving = false) }, 1200L)
     }
 
     fun openLivePttChannel(context: Context, myId: String, peerId: String) {

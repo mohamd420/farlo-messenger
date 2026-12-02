@@ -37,7 +37,7 @@ object MediaActionsHelper {
 
     fun openFileNatively(context: Context, file: File) {
         if (file.name.lowercase(Locale.US).endsWith(".apk")) {
-            Toast.makeText(context, "التثبيت المباشر لملفات APK معطّل لأسباب أمنية — احفظ الملف في التنزيلات أولاً", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, com.desertcomm.ui.SadaStrings.tr("التثبيت المباشر لملفات APK معطّل لأسباب أمنية — احفظ الملف في التنزيلات أولاً", "Direct APK install is disabled for security — save to Downloads first"), Toast.LENGTH_LONG).show()
             return
         }
         runCatching {
@@ -47,7 +47,7 @@ object MediaActionsHelper {
                 setDataAndType(uri, mime)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            context.startActivity(Intent.createChooser(intent, "فتح باستخدام"))
+            context.startActivity(Intent.createChooser(intent, com.desertcomm.ui.SadaStrings.tr("فتح باستخدام", "Open with")))
         }.onFailure { err ->
             Toast.makeText(context, "لا يوجد تطبيق لفتح هذا الملف: ${err.message}", Toast.LENGTH_LONG).show()
         }
@@ -62,7 +62,7 @@ object MediaActionsHelper {
                 putExtra(Intent.EXTRA_STREAM, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            context.startActivity(Intent.createChooser(intent, "مشاركة الملف"))
+            context.startActivity(Intent.createChooser(intent, com.desertcomm.ui.SadaStrings.tr("مشاركة الملف", "Share file")))
         }.onFailure { err ->
             Toast.makeText(context, "تعذرت المشاركة: ${err.message}", Toast.LENGTH_LONG).show()
         }
@@ -90,9 +90,9 @@ object MediaActionsHelper {
                 if (!target.canonicalPath.startsWith(dir.canonicalPath + File.separator)) error("Invalid target filename")
                 file.copyTo(target, overwrite = true)
             }
-            Toast.makeText(context, "تم الحفظ في Downloads/Farlo/$safeName", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, com.desertcomm.ui.SadaStrings.tr("تم الحفظ في Downloads/Farlo/$safeName", "Saved to Downloads/Farlo/$safeName"), Toast.LENGTH_LONG).show()
         }.onFailure { err ->
-            Toast.makeText(context, "فشل الحفظ: ${err.message}", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, com.desertcomm.ui.SadaStrings.tr("فشل الحفظ: ${err.message}", "Save failed: ${err.message}"), Toast.LENGTH_LONG).show()
         }
     }
 

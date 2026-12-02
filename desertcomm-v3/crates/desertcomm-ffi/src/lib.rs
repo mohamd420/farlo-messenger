@@ -637,7 +637,7 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_pqInitiateSession
     let Ok((ct, root)) = blind_crypto::pq_ratchet::hybrid_pq_initiate(&ek, &mx, &px) else { return std::ptr::null_mut(); };
     let root = zeroize::Zeroizing::new(root);
     let Ok(sess) = blind_crypto::pq_ratchet::PqRatchetSession::init_sender(*root, pr) else { return std::ptr::null_mut(); };
-    if let Ok(mut map) = PQ_SESSIONS.lock() { map.insert(pid, sess); }
+    if let Ok(mut map) = PQ_SESSIONS.lock() { if map.len() >= 256 && !map.contains_key(&pid) { if let Some(k) = map.keys().next().cloned() { map.remove(&k); } } map.insert(pid, sess); }
     env.byte_array_from_slice(&ct).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
 }
 
@@ -654,7 +654,7 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_pqAcceptSession(
     let mr = zeroize::Zeroizing::new(mr);
     let Ok(root) = blind_crypto::pq_ratchet::hybrid_pq_respond(&dk, &ct, &mx, &px) else { return 0; };
     let root = zeroize::Zeroizing::new(root);
-    if let Ok(mut map) = PQ_SESSIONS.lock() { map.insert(pid, blind_crypto::pq_ratchet::PqRatchetSession::init_receiver(*root, *mr)); return 1; }
+    if let Ok(mut map) = PQ_SESSIONS.lock() { if map.len() >= 256 && !map.contains_key(&pid) { if let Some(k) = map.keys().next().cloned() { map.remove(&k); } } map.insert(pid, blind_crypto::pq_ratchet::PqRatchetSession::init_receiver(*root, *mr)); return 1; }
     0
 }
 
@@ -682,7 +682,7 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_pqExportSession(
     mut env: JNIEnv, _this: JObject, peer_id: jni::objects::JString,
 ) -> jbyteArray {
     let pid: String = match env.get_string(&peer_id) { Ok(s) => s.into(), Err(_) => return std::ptr::null_mut() };
-    let data = PQ_SESSIONS.lock().ok().and_then(|m| m.get(&pid).map(|s| s.export_bytes()));
+    let data = PQ_SESSIONS.lock().ok().and_then(|m| m.get(&pid).map(|s| zeroize::Zeroizing::new(s.export_bytes())));
     data.and_then(|v| env.byte_array_from_slice(&v).ok()).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
 }
 
@@ -691,9 +691,10 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_pqImportSession(
     mut env: JNIEnv, _this: JObject, peer_id: jni::objects::JString, state: JByteArray,
 ) -> jboolean {
     let pid: String = match env.get_string(&peer_id) { Ok(s) => s.into(), Err(_) => return 0 };
-    let Ok(bytes) = env.convert_byte_array(&state) else { return 0; };
+    let Ok(bytes_raw) = env.convert_byte_array(&state) else { return 0; };
+    let bytes = zeroize::Zeroizing::new(bytes_raw);
     let Ok(sess) = blind_crypto::pq_ratchet::PqRatchetSession::import_bytes(&bytes) else { return 0; };
-    if let Ok(mut m) = PQ_SESSIONS.lock() { m.insert(pid, sess); 1 } else { 0 }
+    if let Ok(mut m) = PQ_SESSIONS.lock() { if m.len() >= 256 && !m.contains_key(&pid) { if let Some(k) = m.keys().next().cloned() { m.remove(&k); } } m.insert(pid, sess); 1 } else { 0 }
 }
 
 #[unsafe(no_mangle)]
@@ -722,7 +723,8 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_deriveEdPublicKey
     _this: JObject,
     static_priv: JByteArray,
 ) -> jbyteArray {
-    let Ok(sk_bytes) = env.convert_byte_array(&static_priv) else { return std::ptr::null_mut(); };
+    let Ok(sk_raw) = env.convert_byte_array(&static_priv) else { return std::ptr::null_mut(); };
+    let sk_bytes = zeroize::Zeroizing::new(sk_raw);
     if sk_bytes.len() != 32 { return std::ptr::null_mut(); }
     let mut seed = [0u8; 32];
     seed.copy_from_slice(&sk_bytes);
@@ -850,7 +852,8 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_grpRatchetEncrypt
     plaintext: jni::objects::JByteArray<'local>,
 ) -> jni::sys::jbyteArray {
     let Ok(gid): Result<String, _> = env.get_string(&group_id).map(|s| s.into()) else { return std::ptr::null_mut(); };
-    let Ok(hk_vec) = env.convert_byte_array(&hdr_key) else { return std::ptr::null_mut(); };
+    let Ok(hk_raw) = env.convert_byte_array(&hdr_key) else { return std::ptr::null_mut(); };
+    let hk_vec = zeroize::Zeroizing::new(hk_raw);
     if hk_vec.len() != 32 || epoch <= 0 { return std::ptr::null_mut(); }
     let mut hk = [0u8; 32];
     hk.copy_from_slice(&hk_vec);
@@ -887,7 +890,8 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_grpRatchetDecrypt
     packet: jni::objects::JByteArray<'local>,
 ) -> jni::sys::jbyteArray {
     let Ok(gid): Result<String, _> = env.get_string(&group_id).map(|s| s.into()) else { return std::ptr::null_mut(); };
-    let Ok(hk_vec) = env.convert_byte_array(&hdr_key) else { return std::ptr::null_mut(); };
+    let Ok(hk_raw) = env.convert_byte_array(&hdr_key) else { return std::ptr::null_mut(); };
+    let hk_vec = zeroize::Zeroizing::new(hk_raw);
     if hk_vec.len() != 32 || epoch <= 0 { return std::ptr::null_mut(); }
     let mut hk = [0u8; 32];
     hk.copy_from_slice(&hk_vec);
@@ -915,7 +919,8 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_grpPeekSenderTag<
     packet: jni::objects::JByteArray<'local>,
 ) -> jni::sys::jbyteArray {
     let Ok(gid): Result<String, _> = env.get_string(&group_id).map(|s| s.into()) else { return std::ptr::null_mut(); };
-    let Ok(hk_vec) = env.convert_byte_array(&hdr_key) else { return std::ptr::null_mut(); };
+    let Ok(hk_raw) = env.convert_byte_array(&hdr_key) else { return std::ptr::null_mut(); };
+    let hk_vec = zeroize::Zeroizing::new(hk_raw);
     if hk_vec.len() != 32 { return std::ptr::null_mut(); }
     let mut hk = [0u8; 32];
     hk.copy_from_slice(&hk_vec);
