@@ -55,7 +55,7 @@ object EncryptedMediaTransfer {
         .readTimeout(120, TimeUnit.SECONDS)
         .build()
 
-    private fun clientFor(context: Context): OkHttpClient = if (HardwareKeystore.isTorProxyEnabled(context)) directClient.newBuilder().proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", com.desertcomm.p2p.EmbeddedTorManager.socksPort))).followRedirects(false)
+    private fun clientFor(context: Context): OkHttpClient = if (HardwareKeystore.isTorProxyEnabled(context)) torClient.newBuilder().proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", com.desertcomm.p2p.EmbeddedTorManager.socksPort))).followRedirects(false)
         .followSslRedirects(false)
         .connectTimeout(25, TimeUnit.SECONDS).build() else directClient
 
@@ -65,9 +65,9 @@ object EncryptedMediaTransfer {
         return File(dir, "$sid.enc")
     }
 
-    fun wipeVolatileMediaCache(context: Context) {
+    fun wipeVolatileMediaCache(context: Context, includeShare: Boolean = false) {
         runCatching { File(context.cacheDir, "farlo_tmp").deleteRecursively() }
-        runCatching { File(context.cacheDir, "share").deleteRecursively() }
+        if (includeShare) runCatching { File(context.cacheDir, "share").deleteRecursively() }
         runCatching {
             context.cacheDir.listFiles { f -> f.name.startsWith("sada_play_") && f.name.endsWith(".audio") }
                 ?.forEach { runCatching { it.delete() } }

@@ -357,7 +357,7 @@ object ChatRepository {
 
         appCtxRef = appContext.applicationContext
         createMessageNotificationChannel(appContext)
-        EncryptedMediaTransfer.wipeVolatileMediaCache(appContext)
+        EncryptedMediaTransfer.wipeVolatileMediaCache(appContext, includeShare = true)
         loadHistoryFromDisk(appContext)
         _savedPeers.value = HardwareKeystore.getSavedPeerIds(appContext)
         _nicknames.value = HardwareKeystore.getAllNicknames(appContext)
@@ -391,7 +391,7 @@ object ChatRepository {
         }
 
         BleManager.init(appContext)
-        BleManager.onDisconnected = { sessionKey = null }
+        BleManager.onDisconnected = { sessionKey = null; lastVerifiedBlePeerId = null }
 
         WifiDirectManager.onFrameReceived = { frame ->
             cryptoExecutor.execute {

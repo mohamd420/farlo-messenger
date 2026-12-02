@@ -384,6 +384,7 @@ fun EncryptedBackupDialog(
                     value = password,
                     onValueChange = { password = it },
                     label = { Text(SadaStrings.current().backupPwdLabel) },
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )

@@ -410,6 +410,26 @@ object HardwareKeystore {
         return false
     }
 
+    fun getPinLockoutRemainingMs(context: Context): Long {
+        val until = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getLong("pin_lock_until_ms", 0L)
+        return (until - System.currentTimeMillis()).coerceAtLeast(0L)
+    }
+
+    fun recordPinFailure(context: Context): Long {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val tries = prefs.getInt("pin_fail_count", 0) + 1
+        val delayMs = if (tries >= 5) (1L shl ((tries - 5).coerceAtMost(5))) * 5_000L else 0L
+        val ed = prefs.edit().putInt("pin_fail_count", tries)
+        if (delayMs > 0L) ed.putLong("pin_lock_until_ms", System.currentTimeMillis() + delayMs)
+        ed.apply()
+        return delayMs
+    }
+
+    fun resetPinFailures(context: Context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .remove("pin_fail_count").remove("pin_lock_until_ms").apply()
+    }
+
     fun isTorProxyEnabled(context: Context): Boolean =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean("tor_proxy_enabled", false)
 

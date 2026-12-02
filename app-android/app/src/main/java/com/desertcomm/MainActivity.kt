@@ -173,8 +173,6 @@ class MainActivity : ComponentActivity() {
                     var pinErr by remember { mutableStateOf(false) }
                     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                         if (!isUnlocked) {
-                            var failedPinTries by remember { mutableIntStateOf(0) }
-                            var pinLockedUntilMs by remember { mutableLongStateOf(0L) }
                             var lockoutNotice by remember { mutableStateOf("") }
                             Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -198,24 +196,21 @@ class MainActivity : ComponentActivity() {
                                     else if (pinErr) Text(tr.wrongPin, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         Button(onClick = {
-                                            val nowMs = System.currentTimeMillis()
-                                            if (nowMs < pinLockedUntilMs) {
-                                                val waitSec = ((pinLockedUntilMs - nowMs + 999L) / 1000L).coerceAtLeast(1L)
+                                            val remMs = HardwareKeystore.getPinLockoutRemainingMs(this@MainActivity)
+                                            if (remMs > 0L) {
+                                                val waitSec = ((remMs + 999L) / 1000L).coerceAtLeast(1L)
                                                 lockoutNotice = SadaStrings.tr("محاولات خاطئة كثيرة — انتظر $waitSec ثانية", "Too many tries — wait ${waitSec}s")
                                                 pinTry = ""
                                                 return@Button
                                             }
                                             if (HardwareKeystore.verifyAppLockPin(this@MainActivity, pinTry)) {
-                                                failedPinTries = 0
-                                                pinLockedUntilMs = 0L
+                                                HardwareKeystore.resetPinFailures(this@MainActivity)
                                                 lockoutNotice = ""
                                                 isDuressMode = false
                                                 appUnlockedState = true
                                             } else {
-                                                failedPinTries += 1
-                                                if (failedPinTries >= 5) {
-                                                    val delayMs = (1L shl ((failedPinTries - 5).coerceAtMost(5))) * 5_000L
-                                                    pinLockedUntilMs = nowMs + delayMs
+                                                val delayMs = HardwareKeystore.recordPinFailure(this@MainActivity)
+                                                if (delayMs > 0L) {
                                                     lockoutNotice = SadaStrings.tr("محاولات خاطئة كثيرة — انتظر ${delayMs / 1000L} ثانية", "Too many tries — wait ${delayMs / 1000L}s")
                                                 }
                                                 pinErr = true
@@ -841,12 +836,21 @@ fun ChatApp(
             },
             confirmButton = {
                 Button(onClick = {
+                    val remMs = HardwareKeystore.getPinLockoutRemainingMs(context)
+                    if (remMs > 0L) {
+                        val waitSec = ((remMs + 999L) / 1000L).coerceAtLeast(1L)
+                        android.widget.Toast.makeText(context, SadaStrings.tr("انتظر $waitSec ثانية", "Wait ${waitSec}s"), android.widget.Toast.LENGTH_SHORT).show()
+                        disablePinInput = ""
+                        return@Button
+                    }
                     if (HardwareKeystore.verifyAppLockPin(context, disablePinInput)) {
+                        HardwareKeystore.resetPinFailures(context)
                         HardwareKeystore.setAppLockPin(context, null)
                         appLockEnabled = false
                         showDisablePinDialog = false
                         BleManager.setStatus("تم إيقاف قفل التطبيق")
                     } else {
+                        HardwareKeystore.recordPinFailure(context)
                         disablePinErr = true
                         disablePinInput = ""
                     }
