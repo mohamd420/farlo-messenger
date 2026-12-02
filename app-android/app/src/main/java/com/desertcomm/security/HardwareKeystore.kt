@@ -386,30 +386,37 @@ object HardwareKeystore {
     fun setAppLockPin(context: Context, pin: String?) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         if (pin.isNullOrBlank()) {
-            prefs.edit().remove("app_lock_pin_hash").apply()
+            prefs.edit().remove("app_lock_pin_hash").commit()
         } else {
             val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
             val spec = javax.crypto.spec.PBEKeySpec(pin.toCharArray(), salt, 100_000, 256)
             val dk = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
-            prefs.edit().putString("app_lock_pin_hash", "pbkdf2:" + Base64.encodeToString(salt, Base64.NO_WRAP) + ":" + Base64.encodeToString(dk, Base64.NO_WRAP)).apply()
+            val raw = "pbkdf2:" + Base64.encodeToString(salt, Base64.NO_WRAP) + ":" + Base64.encodeToString(dk, Base64.NO_WRAP)
+            val wrapped = encryptKeystoreAad(raw.toByteArray(Charsets.UTF_8), "app_lock_pin") ?: return
+            prefs.edit().putString("app_lock_pin_hash", wrapped).commit()
         }
     }
 
     fun verifyAppLockPin(context: Context, pin: String): Boolean {
         val stored = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString("app_lock_pin_hash", null) ?: return true
-        if (stored.startsWith("pbkdf2:")) {
-            val p = stored.split(":")
+        val decoded = if (stored.startsWith("enc:")) {
+            decryptKeystoreAad(stored, "app_lock_pin")?.toString(Charsets.UTF_8) ?: return false
+        } else stored
+        if (decoded.startsWith("pbkdf2:")) {
+            val p = decoded.split(":")
             if (p.size != 3) return false
             val salt = Base64.decode(p[1], Base64.NO_WRAP)
             val expected = Base64.decode(p[2], Base64.NO_WRAP)
             val spec = javax.crypto.spec.PBEKeySpec(pin.toCharArray(), salt, 100_000, 256)
             val actual = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
-            return MessageDigest.isEqual(expected, actual)
+            val ok = MessageDigest.isEqual(expected, actual)
+            if (ok && !stored.startsWith("enc:")) setAppLockPin(context, pin)
+            return ok
         }
         val legacy = MessageDigest.getInstance("SHA-256").digest("SADA-PIN:$pin".toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
-        if (stored == legacy) { setAppLockPin(context, pin); return true }
+        if (decoded == legacy) { setAppLockPin(context, pin); return true }
         return false
     }
 
@@ -459,6 +466,26 @@ object HardwareKeystore {
 
     fun setTurnRelayOnly(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putBoolean("turn_relay_only", enabled).apply()
+    }
+
+    fun setTurnServerConfig(context: Context, url: String, user: String, pass: String) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val cleanUrl = url.trim()
+        if (cleanUrl.isEmpty() || (!cleanUrl.startsWith("turn:", true) && !cleanUrl.startsWith("turns:", true))) {
+            prefs.edit().remove("turn_server_cfg").apply()
+            return
+        }
+        val payload = "$cleanUrl\n${user.trim()}\n$pass"
+        val enc = encryptKeystoreAad(payload.toByteArray(Charsets.UTF_8), "turn_cfg") ?: return
+        prefs.edit().putString("turn_server_cfg", enc).apply()
+    }
+
+    fun getTurnServerConfig(context: Context): Triple<String, String, String>? {
+        val enc = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString("turn_server_cfg", null) ?: return null
+        val raw = decryptKeystoreAad(enc, "turn_cfg")?.toString(Charsets.UTF_8) ?: return null
+        val p = raw.split("\n", limit = 3)
+        if (p.size < 3 || p[0].isBlank()) return null
+        return Triple(p[0], p[1], p[2])
     }
 
     fun isTorProxyEnabled(context: Context): Boolean =

@@ -1,0 +1,36 @@
+name: Farlo CI (Rust & Android)
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  rust-tests:
+    name: Rust Core Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: desertcomm-v3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run blind-crypto & dtn-router tests
+        run: cargo test -p blind-crypto -p dtn-router
+
+  android-build:
+    name: Android Debug Compile
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app-android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compile Kotlin & Assemble Debug APK
+        run: ./gradlew assembleDebug --no-daemon

@@ -471,6 +471,7 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_decodeSubNoise8Fs
     sample_rate: jint,
     expected_bytes: jint,
 ) -> jbyteArray {
+    if pcm_array.is_null() { return std::ptr::null_mut(); }
     let jarr = unsafe { jni::objects::JShortArray::from_raw(pcm_array) };
     let len = match env.get_array_length(&jarr) {
         Ok(l) if l > 0 => l as usize,
@@ -615,7 +616,8 @@ fn jni_bytes32(env: &JNIEnv, arr: &JByteArray) -> Option<[u8; 32]> {
 pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_pqGenerateMlkem768Keypair(
     mut env: JNIEnv, _this: JObject,
 ) -> jni::sys::jobjectArray {
-    let (dk, ek) = blind_crypto::pq_ratchet::mlkem768_keygen();
+    let (dk_raw, ek) = blind_crypto::pq_ratchet::mlkem768_keygen();
+    let dk = zeroize::Zeroizing::new(dk_raw);
     let cls = match env.find_class("[B") { Ok(c) => c, Err(_) => return std::ptr::null_mut() };
     let out = match env.new_object_array(2, &cls, &JObject::null()) { Ok(a) => a, Err(_) => return std::ptr::null_mut() };
     if let Ok(a0) = env.byte_array_from_slice(&dk) { let _ = env.set_object_array_element(&out, 0, &a0); }
@@ -724,8 +726,9 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_deriveEdPublicKey
     if sk_bytes.len() != 32 { return std::ptr::null_mut(); }
     let mut seed = [0u8; 32];
     seed.copy_from_slice(&sk_bytes);
-    let ed_seed = blake3::derive_key("farlo-v48-ed25519-sender-auth", &seed);
-    let sk = ed25519_dalek::SigningKey::from_bytes(&ed_seed);
+    let ed_seed = zeroize::Zeroizing::new(blake3::derive_key("farlo-v48-ed25519-sender-auth", &seed));
+    zeroize::Zeroize::zeroize(&mut seed);
+    let sk = ed25519_dalek::SigningKey::from_bytes(&*ed_seed);
     let vk = sk.verifying_key().to_bytes();
     env.byte_array_from_slice(&vk).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
 }
@@ -865,7 +868,7 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_grpRatchetEncrypt
     };
 
     let Ok(pkt) = chain.encrypt(&hk, &gid, &pt) else { return std::ptr::null_mut(); };
-    let new_state = chain.export_state();
+    let new_state = zeroize::Zeroizing::new(chain.export_state());
     let mut out = Vec::with_capacity(4 + new_state.len() + pkt.len());
     out.extend_from_slice(&(new_state.len() as u32).to_be_bytes());
     out.extend_from_slice(&new_state);
@@ -895,7 +898,7 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_grpRatchetDecrypt
     if chain.epoch != epoch as u32 { return std::ptr::null_mut(); }
 
     let Ok(pt) = chain.decrypt(&hk, &gid, &pkt) else { return std::ptr::null_mut(); };
-    let new_state = chain.export_state();
+    let new_state = zeroize::Zeroizing::new(chain.export_state());
     let mut out = Vec::with_capacity(4 + new_state.len() + pt.len());
     out.extend_from_slice(&(new_state.len() as u32).to_be_bytes());
     out.extend_from_slice(&new_state);
@@ -929,7 +932,7 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_grpInitSenderStat
 ) -> jni::sys::jbyteArray {
     if epoch <= 0 { return std::ptr::null_mut(); }
     let chain = blind_crypto::group_ratchet::generate_random_sender_chain(epoch as u32);
-    let st = chain.export_state();
+    let st = zeroize::Zeroizing::new(chain.export_state());
     env.byte_array_from_slice(&st).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
 }
 

@@ -206,7 +206,15 @@ object SadaCallManager {
         val f = ensureFactory(appContext)
         val torOn = com.desertcomm.security.HardwareKeystore.isTorProxyEnabled(appContext)
         val relayOnly = torOn || com.desertcomm.security.HardwareKeystore.isTurnRelayOnly(appContext)
-        val activeIce = if (torOn) emptyList() else iceServers
+        val customTurn = com.desertcomm.security.HardwareKeystore.getTurnServerConfig(appContext)?.let { (u, usr, pwd) ->
+            PeerConnection.IceServer.builder(u).setUsername(usr).setPassword(pwd).createIceServer()
+        }
+        val activeIce = when {
+            torOn -> listOfNotNull(customTurn)
+            relayOnly -> listOfNotNull(customTurn)
+            customTurn != null -> listOf(customTurn) + iceServers
+            else -> iceServers
+        }
         val rtcConfig = PeerConnection.RTCConfiguration(activeIce).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
             iceTransportsType = if (relayOnly) PeerConnection.IceTransportsType.RELAY else PeerConnection.IceTransportsType.ALL

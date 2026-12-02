@@ -735,6 +735,43 @@ fun ChatApp(
                             HardwareKeystore.setTurnRelayOnly(context, it)
                         })
                     }
+                    if (turnRelayOnly) {
+                        val existingTurn = remember { HardwareKeystore.getTurnServerConfig(context) }
+                        var turnUrlDraft by remember { mutableStateOf(existingTurn?.first ?: "") }
+                        var turnUserDraft by remember { mutableStateOf(existingTurn?.second ?: "sada") }
+                        var turnPassDraft by remember { mutableStateOf(existingTurn?.third ?: "") }
+                        OutlinedTextField(
+                            value = turnUrlDraft,
+                            onValueChange = { turnUrlDraft = it.take(120) },
+                            label = { Text("TURN URL (turns:turn.domain.com:5349)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedTextField(
+                                value = turnUserDraft,
+                                onValueChange = { turnUserDraft = it.take(40) },
+                                label = { Text("User") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = turnPassDraft,
+                                onValueChange = { turnPassDraft = it.take(80) },
+                                label = { Text("Pass") },
+                                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                HardwareKeystore.setTurnServerConfig(context, turnUrlDraft, turnUserDraft, turnPassDraft)
+                                android.widget.Toast.makeText(context, SadaStrings.tr("تم حفظ إعدادات خادم TURN", "TURN server config saved"), android.widget.Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(SadaStrings.tr("حفظ خادم TURN", "Save TURN Server")) }
+                    }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text(SadaStrings.current().tacticalMode)
                         Switch(checked = isTacticalMode, onCheckedChange = {

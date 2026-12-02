@@ -41,8 +41,8 @@ object EmbeddedTorManager {
                 connect(java.net.InetSocketAddress.createUnresolved(host, p))
             }
             override fun createSocket(host: String, p: Int, localHost: java.net.InetAddress, localPort: Int): java.net.Socket = createSocket(host, p)
-            override fun createSocket(host: java.net.InetAddress, p: Int): java.net.Socket = createSocket(host.hostName, p)
-            override fun createSocket(address: java.net.InetAddress, p: Int, localAddress: java.net.InetAddress, localPort: Int): java.net.Socket = createSocket(address.hostName, p)
+            override fun createSocket(host: java.net.InetAddress, p: Int): java.net.Socket = createSocket(host.hostAddress ?: host.hostName, p)
+            override fun createSocket(address: java.net.InetAddress, p: Int, localAddress: java.net.InetAddress, localPort: Int): java.net.Socket = createSocket(address.hostAddress ?: address.hostName, p)
         }
         return builder.proxy(java.net.Proxy.NO_PROXY).dns(torNoLeakDns).socketFactory(sf)
     }

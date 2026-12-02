@@ -109,9 +109,15 @@ object ChatRepository {
     }
 
     @Volatile private var lastVerifiedBlePeerId: String? = null
+    private val seenBleHandshakes = java.util.LinkedHashSet<String>()
 
     private fun verifyBleHandshake(ctx: Context, raw: ByteArray, expectedPeerEph: ByteArray? = null): ByteArray? {
         if (raw.size != 160) return null
+        val hsHash = java.security.MessageDigest.getInstance("SHA-256").digest(raw).joinToString("") { "%02x".format(it) }
+        synchronized(seenBleHandshakes) {
+            if (!seenBleHandshakes.add(hsHash)) return null
+            if (seenBleHandshakes.size > 256) seenBleHandshakes.iterator().let { if (it.hasNext()) { it.next(); it.remove() } }
+        }
         val ephPub = raw.copyOfRange(0, 32)
         val peerXPub = raw.copyOfRange(32, 64)
         val sigBlock = raw.copyOfRange(64, 160)
@@ -728,16 +734,7 @@ object ChatRepository {
                                 }
                             }.getOrNull()
                         }
-                            rawBody.startsWith("PQR:") -> {
-                                runCatching {
-                                    val pqrParts = rawBody.removePrefix("PQR:").split(":", limit = 2)
-                                    if (pqrParts.size == 2) {
-                                        val pkt = Base64.decode(pqrParts[1], Base64.NO_WRAP)
-                                        val pt = NativeBridgeV3.pqRatchetDecrypt(pqrParts[0], pkt) ?: run { if (!NativeBridgeV3.pqHasSession(pqrParts[0])) { _savedPeers.value.firstOrNull { blindDestTag(it) == pqrParts[0] }?.let { pid -> if (pqOfferedPeers.add(pid)) { ensurePqKeys(); myPqEk?.let { ek -> sendControlEnvelope(appContext, pid, "PQ_OFFER|" + Base64.encodeToString(ek, Base64.NO_WRAP) + "|" + (myPqRatchetPub?.let { Base64.encodeToString(it, Base64.NO_WRAP) } ?: ""), SendTransportMode.LOCAL_DIRECT) } } } }; return@runCatching null }; NativeBridgeV3.pqExportSession(pqrParts[0])?.let { st -> diskExecutor.execute { HardwareKeystore.savePqSessionState(appContext, pqrParts[0], st) } }
-                                        String(pt, Charsets.UTF_8)
-                                    } else null
-                                }.getOrNull()
-                            }
+                            rawBody.startsWith("PQR:") -> null
                             rawBody.startsWith("ENC:") -> null
                             else -> null
                         }
