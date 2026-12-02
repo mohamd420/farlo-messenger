@@ -1,8 +1,8 @@
 # Farlo Messenger (v5.2.0)
 
-[[https://github.com/mohamd420/farlo-messenger/actions/workflows/ci.yml/badge.svg]](https://github.com/mohamd420/farlo-messenger/actions/workflows/ci.yml)
-[[https://img.shields.io/github/v/release/mohamd420/farlo-messenger]](https://github.com/mohamd420/farlo-messenger/releases/latest)
-[[https://img.shields.io/badge/License-GPLv3-blue.svg]](LICENSE)
+[![Farlo CI](https://github.com/mohamd420/farlo-messenger/actions/workflows/ci.yml/badge.svg)](https://github.com/mohamd420/farlo-messenger/actions/workflows/ci.yml)
+[![Latest Release](https://img.shields.io/github/v/release/mohamd420/farlo-messenger)](https://github.com/mohamd420/farlo-messenger/releases/latest)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 **Farlo** is a 100% open-source (`GPL-3.0`), self-contained Android + Rust end-to-end encrypted messenger designed to work both **globally over Nostr relays (with optional fail-closed Embedded Tor)** and **completely off-grid via Bluetooth LE (L2CAP) + Wi-Fi Direct + Blind-Hop DTN** — with zero central servers and zero Google Play Services dependencies.
 
