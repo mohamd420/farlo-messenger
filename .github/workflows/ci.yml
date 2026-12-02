@@ -1,6 +1,7 @@
 name: Farlo CI (Rust & Android)
 
 on:
+  workflow_dispatch:
   push:
     branches: [ main ]
   pull_request:
