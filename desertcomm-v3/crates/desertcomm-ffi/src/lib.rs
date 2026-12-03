@@ -973,10 +973,10 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_grpPeekSenderTag<
     let Ok(hk_raw) = env.convert_byte_array(&hdr_key) else { return std::ptr::null_mut(); };
     let hk_vec = zeroize::Zeroizing::new(hk_raw);
     if hk_vec.len() != 32 { return std::ptr::null_mut(); }
-    let mut hk = [0u8; 32];
+    let mut hk = zeroize::Zeroizing::new([0u8; 32]);
     hk.copy_from_slice(&hk_vec);
     let Ok(pkt) = env.convert_byte_array(&packet) else { return std::ptr::null_mut(); };
-    let Some((_ep, _cnt, stag, _nonce)) = blind_crypto::group_ratchet::decrypt_packet_header(&hk, &gid, &pkt) else { return std::ptr::null_mut(); };
+    let Some((_ep, _cnt, stag, _nonce)) = blind_crypto::group_ratchet::decrypt_packet_header(&*hk, &gid, &pkt) else { return std::ptr::null_mut(); };
     env.byte_array_from_slice(&stag).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
 }
 

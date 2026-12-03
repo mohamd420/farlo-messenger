@@ -43,6 +43,7 @@ class DesertCommFgService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private val handler = Handler(Looper.getMainLooper())
     private var lastDriftGapMs: Long? = null
+    private var lastSubUtcDay: Long = System.currentTimeMillis() / 86_400_000L
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     private val tickRunnable = object : Runnable {
@@ -56,7 +57,11 @@ class DesertCommFgService : Service() {
             NativeBridgeV3.safeTickClock(uptime, sleepDetected).onSuccess { s ->
                 _stratum.value = s
             }
-            if (ChatRepository.onlineEnabled.value) {
+            val curUtcDay = System.currentTimeMillis() / 86_400_000L
+            if (curUtcDay != lastSubUtcDay) {
+                lastSubUtcDay = curUtcDay
+                ChatRepository.refreshOnlineSubscriptions(applicationContext)
+            } else if (ChatRepository.onlineEnabled.value) {
                 OnlineBlindRelay.ensureConnected()
             }
             handler.postDelayed(this, 180_000L)

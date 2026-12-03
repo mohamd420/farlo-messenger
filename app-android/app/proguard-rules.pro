@@ -23,9 +23,8 @@
 -dontwarn kotlin.sequences.**
 -keep class okhttp3.** { *; }
 -dontwarn okhttp3.**
--keep class com.desertcomm.core.** { *; }
--keep class com.desertcomm.p2p.** { *; }
--keep class com.desertcomm.security.** { *; }
+# Removed broad package -keep rules so R8 obfuscates core, p2p, and security classes.
+# JNI targets (NativeBridge, NativeBridgeV3) remain kept explicitly above.
 
 -keep class org.torproject.** { *; }
 -dontwarn org.torproject.**

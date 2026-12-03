@@ -368,7 +368,7 @@ object SadaCallManager {
                 if (p.size < 4) return
                 val cid = p[1]
                 val ts = p[2].toLongOrNull() ?: return
-                if (kotlin.math.abs(System.currentTimeMillis() - ts) > 45_000L) return
+                if (kotlin.math.abs(nowSec - ts) > 45L) return
                 if (_state.value.phase != CallPhase.OUTGOING || _state.value.callId != cid || !_state.value.peerId.equals(senderId, ignoreCase = true)) return
                 val sdp = runCatching { ungzipB64(p[3]) }.getOrNull() ?: return
                 mainHandler.post { _state.value = _state.value.copy(statusText = com.desertcomm.ui.SadaStrings.tr("تم استلام SDP بنجاح", "Call handshake received")) }

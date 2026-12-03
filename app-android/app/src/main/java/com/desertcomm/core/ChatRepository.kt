@@ -360,9 +360,9 @@ object ChatRepository {
         return hash.take(8).joinToString("") { "%02X".format(it) }
     }
 
-    private fun grpDayTag(ctx: Context, gid: String): String {
+    private fun grpDayTag(ctx: Context, gid: String, dayOffset: Long = 0L): String {
         val gk = HardwareKeystore.getGroupKey(ctx, gid) ?: return blindDestTag(gid)
-        val day = System.currentTimeMillis() / 86_400_000L
+        val day = (System.currentTimeMillis() / 86_400_000L) + dayOffset
         val md = MessageDigest.getInstance("SHA-256")
         md.update("GRP-DAY|${gid.trim().uppercase()}|$day|".toByteArray(Charsets.UTF_8))
         md.update(gk)
@@ -605,7 +605,7 @@ object ChatRepository {
                 val rawBody = parts[4]
                 val myTag = blindDestTag(localId)
 
-                val matchedGroupId = _groups.value.keys.firstOrNull { grpDayTag(appContext, it) == destTag || blindDestTag(it) == destTag }
+                val matchedGroupId = _groups.value.keys.firstOrNull { grpDayTag(appContext, it, 0L) == destTag || grpDayTag(appContext, it, -1L) == destTag || blindDestTag(it) == destTag }
                 if (matchedGroupId != null && rawBody.startsWith("GRP2:")) {
             var grpDecOk = false
             if (true) {
@@ -713,7 +713,8 @@ object ChatRepository {
                         }
                     }
                     // استمرار تمرير رسالة المجموعة لباقي الأعضاء
-                    if (grpDecOk && !fromOnline && hops < MAX_MESH_HOPS && markRelayedDtn(bundleUid)) {
+                    val grpRelayKey = com.desertcomm.p2p.NostrCrypto.sha256Hex("RELAY|$destTag|$rawBody")
+                    if (grpDecOk && !fromOnline && hops < MAX_MESH_HOPS && markRelayedDtn(grpRelayKey)) {
                         val nextEnvelope = "DTN|$bundleUid|$destTag|${hops + 1}|$rawBody"
                         if (!HardwareKeystore.isTorProxyEnabled(appContext)) WispLanMesh.broadcastDtnEnvelope(nextEnvelope)
                     if (_onlineEnabled.value) OnlineBlindRelay.publishEnvelope(destTag, nextEnvelope)
@@ -1109,13 +1110,20 @@ object ChatRepository {
                             }
                         }
                     }
-                } else if (!fromOnline && rawText.length <= 65_536 && allowBlindRelay() && hops < MAX_MESH_HOPS && markRelayedDtn(bundleUid)) {
-                    // وسيط أعمى وصامت 100%: لا يعلم المرسل ولا المستلم ولا النص ولا يظهر أي شيء على شاشته
+                } else if (!fromOnline && rawText.length <= 65_536 && allowBlindRelay() && hops < MAX_MESH_HOPS && markRelayedDtn(com.desertcomm.p2p.NostrCrypto.sha256Hex("RELAY|$destTag|$rawBody"))) {
+                    // وسيط أعمى وصامت 100%: منع التكرار ببصمة المحتوى لمنع حلقات التوجيه والتضخيم
                     val hopUid = UUID.randomUUID().toString().take(8)
                     val nextEnvelope = "DTN|$hopUid|$destTag|${hops + 1}|$rawBody"
                     if (!HardwareKeystore.isTorProxyEnabled(appContext)) WispLanMesh.broadcastDtnEnvelope(nextEnvelope)
                     if (!fromLan && _onlineEnabled.value) OnlineBlindRelay.publishEnvelope(destTag, nextEnvelope)
-                    NativeBridgeV3.dtnEnqueueBundle(nextEnvelope.toByteArray(Charsets.UTF_8), System.currentTimeMillis(), 86_400_000L)
+                    val existingBundles = NativeBridgeV3.dtnListRelayBundles(System.currentTimeMillis()) ?: emptyArray()
+                    val alreadyStored = existingBundles.any { b ->
+                        val bp = String(b, Charsets.UTF_8).split("|", limit = 5)
+                        bp.size == 5 && bp[2] == destTag && bp[4] == rawBody
+                    }
+                    if (!alreadyStored) {
+                        NativeBridgeV3.dtnEnqueueBundle(nextEnvelope.toByteArray(Charsets.UTF_8), System.currentTimeMillis(), 86_400_000L)
+                    }
                     val all = NativeBridgeV3.dtnListRelayBundles(System.currentTimeMillis()) ?: emptyArray()
                     HardwareKeystore.persistDtnBundles(appContext, all.toList())
                     _dtnQueuedCount.value = all.size
@@ -1397,7 +1405,10 @@ object ChatRepository {
         val localId = _myId.value
         if (!localId.startsWith("DC-")) return
         val tags = mutableListOf(blindDestTag(localId))
-        _groups.value.keys.forEach { tags.add(grpDayTag(context, it)) }
+        _groups.value.keys.forEach {
+            tags.add(grpDayTag(context, it, 0L))
+            tags.add(grpDayTag(context, it, -1L))
+        }
         OnlineBlindRelay.configureAndStart(
             HardwareKeystore.getRelayServerUrl(context),
             tags,
@@ -1836,7 +1847,7 @@ object ChatRepository {
                 else -> return@execute
             }
 
-            val destTag = blindDestTag(chatId)
+            val destTag = if (chatId.startsWith("GRP-")) grpDayTag(appContext, chatId) else blindDestTag(chatId)
             val dtnEnvelope = "DTN|${UUID.randomUUID().toString().take(8)}|$destTag|0|$encryptedBody"
             val isImportantCtrl = controlBody.startsWith("GRP_WELCOME|") || controlBody.startsWith("GRP_KICKED|") || controlBody.startsWith("GRP_SK|") || controlBody.startsWith("GRP_HIST|") || controlBody.startsWith("PQ_OFFER|") || controlBody.startsWith("PQ_ACCEPT|") || controlBody.startsWith("GRP_LEAVE|") || controlBody.startsWith("GRP_ACK|")
 

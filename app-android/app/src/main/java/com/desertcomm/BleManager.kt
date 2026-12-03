@@ -72,6 +72,18 @@ object BleManager {
 
     private var myLocalId: String = ""
     private var localPsm: Int = -1
+    private var beaconSlot: Long = -1L
+    private var beaconToken: String = ""
+
+    private fun currentBeaconId(): String {
+        val slot = System.currentTimeMillis() / 900_000L
+        if (slot != beaconSlot || beaconToken.isEmpty()) {
+            val rnd = ByteArray(4).also { java.security.SecureRandom().nextBytes(it) }
+            beaconToken = rnd.joinToString("") { "%02X".format(it) }
+            beaconSlot = slot
+        }
+        return "FARLO-$beaconToken"
+    }
     private var isAdvertising = false
     private var isScanning = false
     @Volatile private var highPowerMode = true
@@ -158,9 +170,7 @@ object BleManager {
         }
 
         if (!isAdvertising && localPsm > 0) {
-            val slot = System.currentTimeMillis() / 900_000L
-            val rot = java.security.MessageDigest.getInstance("SHA-256").digest("BLE-ADV|$myId|$slot".toByteArray(Charsets.UTF_8)).take(4).joinToString("") { "%02X".format(it) }
-            val payload = "FARLO-$rot|$localPsm".toByteArray(Charsets.UTF_8)
+            val payload = "${currentBeaconId()}|$localPsm".toByteArray(Charsets.UTF_8)
             val settings = AdvertiseSettings.Builder()
                 .setAdvertiseMode(if (highPowerMode) AdvertiseSettings.ADVERTISE_MODE_BALANCED else AdvertiseSettings.ADVERTISE_MODE_LOW_POWER)
                 .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
@@ -356,7 +366,7 @@ object BleManager {
         }
         if (isAdvertising && localPsm > 0 && myLocalId.isNotEmpty()) {
             stopAdvertising()
-            val payload = "${myLocalId.take(11)}|$localPsm".toByteArray(Charsets.UTF_8)
+            val payload = "${currentBeaconId()}|$localPsm".toByteArray(Charsets.UTF_8)
             val settings = AdvertiseSettings.Builder()
                 .setAdvertiseMode(if (highPowerMode) AdvertiseSettings.ADVERTISE_MODE_BALANCED else AdvertiseSettings.ADVERTISE_MODE_LOW_POWER)
                 .setTxPowerLevel(if (highPowerMode) AdvertiseSettings.ADVERTISE_TX_POWER_HIGH else AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM)
@@ -445,7 +455,9 @@ object BleManager {
             val parts = raw.split("|")
             val peerId = parts.getOrNull(0) ?: return
             val psm = parts.getOrNull(1)?.toIntOrNull() ?: return
-            if (!peerId.startsWith("DC-") || peerId == myLocalId.take(11)) return
+            val isRotating = peerId.startsWith("FARLO-") && peerId.length == 14
+            val isLegacy = peerId.startsWith("DC-") && peerId != myLocalId.take(11)
+            if ((!isRotating && !isLegacy) || peerId == currentBeaconId()) return
 
             val now = System.currentTimeMillis()
             val existing = _peers.value.firstOrNull { it.id == peerId }

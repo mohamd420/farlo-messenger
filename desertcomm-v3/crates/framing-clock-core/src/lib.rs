@@ -162,11 +162,13 @@ impl ResilientClock {
         samples: &[PeerTimeSample],
         current_monotonic_ms: u64,
     ) -> Result<(), FramingError> {
+        let mut seen_peers = std::collections::HashSet::new();
         let mut valid_samples: Vec<u64> = samples
             .iter()
             .filter(|s| {
-                s.peer_stratum == TimeStratum::Stratum1VerifiedGnss
-                    || s.peer_stratum == TimeStratum::Stratum2TcxoHoldover
+                (s.peer_stratum == TimeStratum::Stratum1VerifiedGnss
+                    || s.peer_stratum == TimeStratum::Stratum2TcxoHoldover)
+                    && seen_peers.insert(s.peer_id)
             })
             .map(|s| s.reported_utc_ms)
             .collect();
@@ -216,13 +218,7 @@ impl ResilientClock {
             (TimeStratum::Stratum2TcxoHoldover, t) if t >= 86_400_000 => {
                 TimeStratum::Stratum3DegradedWide
             }
-            (s, t)
-                if t < 7_200_000
-                    && (s == TimeStratum::Stratum2TcxoHoldover
-                        || s == TimeStratum::Stratum3DegradedWide) =>
-            {
-                TimeStratum::Stratum1VerifiedGnss
-            }
+            // Never promote unauthenticated/holdover clock to Stratum1VerifiedGnss inside tick()
             (s, _) => s,
         };
     }

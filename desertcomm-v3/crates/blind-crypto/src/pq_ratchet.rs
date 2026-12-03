@@ -161,7 +161,7 @@ impl PqRatchetSession {
 
     pub fn export_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(340 + self.skipped.len() * 68);
-        out.push(0xF3);
+        out.push(0xF4);
         out.extend_from_slice(&self.root_key);
         out.extend_from_slice(&self.nhks);
         out.extend_from_slice(&self.nhkr);
@@ -192,7 +192,8 @@ impl PqRatchetSession {
     }
 
     pub fn import_bytes(data: &[u8]) -> Result<Self, &'static str> {
-        if data.len() < 1 + 160 + 1 + 14 || data[0] != 0xF3 { return Err("bad pq state header"); }
+        if data.len() < 1 + 160 + 1 + 14 || (data[0] != 0xF3 && data[0] != 0xF4) { return Err("bad pq state header"); }
+        let version = data[0];
         let mut off = 1usize;
         let take32 = |d: &[u8], o: &mut usize| -> Result<[u8; 32], &'static str> {
             if *o + 32 > d.len() { return Err("truncated pq state"); }
@@ -223,11 +224,13 @@ impl PqRatchetSession {
         if cnt > MAX_SKIP || off + cnt * 68 > data.len() { return Err("bad skipped len"); }
         let mut skipped = HashMap::with_capacity(cnt);
         for _ in 0..cnt {
-            let pk = take32(data, &mut off)?;
+            let hk_or_pk = take32(data, &mut off)?;
             let n = u32::from_be_bytes(data[off..off + 4].try_into().map_err(|_| "sn")?);
             off += 4;
             let mk = take32(data, &mut off)?;
-            skipped.insert((pk, n), mk);
+            if version == 0xF4 {
+                skipped.insert((hk_or_pk, n), mk);
+            }
         }
         Ok(Self { root_key, hks, nhks, hkr, nhkr, dh_priv, dh_pub, peer_dh_pub, send_ck, recv_ck, ns, nr, pn, skipped })
     }
@@ -239,7 +242,7 @@ impl PqRatchetSession {
         ck.zeroize();
         self.send_ck = Some(next_ck);
         let n = self.ns;
-        self.ns = self.ns.wrapping_add(1);
+        self.ns = self.ns.checked_add(1).ok_or("send counter overflow")?;
 
         let mut nonce_bytes = [0u8; 12];
         OsRng.fill_bytes(&mut nonce_bytes);
@@ -264,7 +267,7 @@ impl PqRatchetSession {
     fn skip_message_keys(&mut self, until: u32) -> Result<(), &'static str> {
         if until < self.nr { return Err("stale or replayed message number"); }
         if (until - self.nr) as usize > MAX_JUMP { return Err("skip window exceeded"); }
-        if let Some(peer_pk) = self.peer_dh_pub {
+        if let Some(hkr) = self.hkr {
             while self.nr < until {
                 if self.skipped.len() >= MAX_SKIP {
                     if let Some(evict_k) = self.skipped.keys().min_by_key(|k| k.1).copied() {
@@ -275,8 +278,8 @@ impl PqRatchetSession {
                 let (next_ck, mk) = kdf_ck(&ck);
                 ck.zeroize();
                 self.recv_ck = Some(next_ck);
-                self.skipped.insert((peer_pk, self.nr), mk);
-                self.nr = self.nr.wrapping_add(1);
+                self.skipped.insert((hkr, self.nr), mk);
+                self.nr = self.nr.checked_add(1).ok_or("recv counter overflow")?;
             }
         }
         Ok(())
@@ -289,17 +292,21 @@ impl PqRatchetSession {
         let nonce = Nonce::from_slice(&nonce_arr);
         let ct = &packet[52..];
 
-        // 1) Try skipped keys using current hkr or nhkr
-        for cand_hk in [self.hkr, Some(self.nhkr)].into_iter().flatten() {
+        // 1) Try skipped keys using stored historical header keys (Signal HE-DR spec)
+        let mut cand_hks: Vec<[u8; 32]> = Vec::new();
+        for &(stored_hk, _) in self.skipped.keys() {
+            if !cand_hks.contains(&stored_hk) {
+                cand_hks.push(stored_hk);
+            }
+        }
+        for cand_hk in cand_hks {
             let hdr = xor_header(&cand_hk, &nonce_arr, &enc_hdr);
-            let mut hdr_pub = [0u8; 32];
-            hdr_pub.copy_from_slice(&hdr[0..32]);
             let n = u32::from_be_bytes(hdr[36..40].try_into().map_err(|_| "bad n")?);
-            if let Some(mut mk) = self.skipped.get(&(hdr_pub, n)).copied() {
+            if let Some(mut mk) = self.skipped.get(&(cand_hk, n)).copied() {
                 let cipher = ChaCha20Poly1305::new_from_slice(&mk).map_err(|_| "cipher init")?;
                 if let Ok(pt) = cipher.decrypt(nonce, Payload { msg: ct, aad: &hdr }) {
                     mk.zeroize();
-                    if let Some(mut old) = self.skipped.remove(&(hdr_pub, n)) { old.zeroize(); }
+                    if let Some(mut old) = self.skipped.remove(&(cand_hk, n)) { old.zeroize(); }
                     return Ok(pt);
                 }
                 mk.zeroize();
@@ -441,5 +448,33 @@ mod tests {
         }
         let a_last = alice2.encrypt(b"after-jump").unwrap();
         assert_eq!(bob2.decrypt(&a_last).unwrap(), b"after-jump");
+    }
+
+    #[test]
+    fn test_v527_out_of_order_across_dh_epochs() {
+        let root = [0x99u8; 32];
+        let bob_eph_sk = StaticSecret::random_from_rng(OsRng);
+        let bob_eph_pk = PublicKey::from(&bob_eph_sk);
+        let mut alice = PqRatchetSession::init_sender(root, bob_eph_pk.to_bytes()).unwrap();
+        let mut bob = PqRatchetSession::init_receiver(root, bob_eph_sk.to_bytes());
+
+        // Epoch 1: Alice sends a0 (delayed) and a1 (delivered)
+        let a0_delayed = alice.encrypt(b"delayed-epoch-1").unwrap();
+        let a1 = alice.encrypt(b"delivered-epoch-1").unwrap();
+        assert_eq!(bob.decrypt(&a1).unwrap(), b"delivered-epoch-1");
+
+        // Bob replies -> triggers DH ratchet step on Alice
+        let b0 = bob.encrypt(b"bob-reply").unwrap();
+        assert_eq!(alice.decrypt(&b0).unwrap(), b"bob-reply");
+
+        // Epoch 2: Alice sends a2 -> triggers DH ratchet step on Bob (rotates Bob's hkr!)
+        let a2 = alice.encrypt(b"epoch-2-msg").unwrap();
+        assert_eq!(bob.decrypt(&a2).unwrap(), b"epoch-2-msg");
+
+        // Export/import roundtrip to verify persistence of historical hkr
+        let mut bob_reloaded = PqRatchetSession::import_bytes(&bob.export_bytes()).unwrap();
+        assert_eq!(bob_reloaded.decrypt(&a0_delayed).unwrap(), b"delayed-epoch-1");
+        // Replay of delayed message must fail
+        assert!(bob_reloaded.decrypt(&a0_delayed).is_err());
     }
 }
