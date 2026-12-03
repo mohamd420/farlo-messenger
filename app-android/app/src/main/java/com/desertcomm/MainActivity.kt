@@ -239,8 +239,11 @@ class MainActivity : ComponentActivity() {
                                                             appUnlockedState = true
                                                         }
                                                     }
-                                                    if (bioCrypto != null) prompt.authenticate(bioCrypto, android.os.CancellationSignal(), mainExecutor, cb)
-                                                    else prompt.authenticate(android.os.CancellationSignal(), mainExecutor, cb)
+                                                    if (bioCrypto != null) {
+                                                        prompt.authenticate(bioCrypto, android.os.CancellationSignal(), mainExecutor, cb)
+                                                    } else {
+                                                        lockoutNotice = SadaStrings.tr("يرجى فتح التطبيق برمز PIN لإعادة تفعيل البصمة بأمان", "Unlock with PIN first to re-enable secure biometrics")
+                                                    }
                                                 }
                                             }) { Text(tr.biometricBtn) }
                                         }
@@ -1297,7 +1300,7 @@ fun ChatApp(
                             if (isTextMsg) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable {
                                     val cm = context.getSystemService(ClipboardManager::class.java)
-                                    cm?.setPrimaryClip(ClipData.newPlainText("Message", msg.text))
+                                    val clip = ClipData.newPlainText("Message", msg.text); if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) { clip.description.extras = android.os.PersistableBundle().apply { putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true) } }; cm?.setPrimaryClip(clip)
                                     BleManager.setStatus(SadaStrings.tr("تم نسخ الرسالة", "Message copied"))
                                     selectedMsg = null
                                 }.padding(6.dp)) {
@@ -1459,7 +1462,7 @@ fun ChatApp(
             },
             onCopy = {
                 val cm = context.getSystemService(ClipboardManager::class.java)
-                cm?.setPrimaryClip(ClipData.newPlainText("SafetyNumber", snInfo.formattedDigits))
+                val clip = ClipData.newPlainText("SafetyNumber", snInfo.formattedDigits); if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) { clip.description.extras = android.os.PersistableBundle().apply { putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true) } }; cm?.setPrimaryClip(clip)
                 android.widget.Toast.makeText(context, SadaStrings.tr("تم نسخ رقم الأمان", "Safety number copied"), android.widget.Toast.LENGTH_SHORT).show()
             },
             onDismiss = { showSafetyDialog = false }
@@ -2110,7 +2113,7 @@ fun ChatApp(
                                                     runCatching { context.startActivity(mapIntent) }
                                                         .onFailure {
                                                             val cm = context.getSystemService(ClipboardManager::class.java)
-                                                            cm?.setPrimaryClip(ClipData.newPlainText("GPS", coords))
+                                                            val clip = ClipData.newPlainText("GPS", coords); if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) { clip.description.extras = android.os.PersistableBundle().apply { putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true) } }; cm?.setPrimaryClip(clip)
                                                             BleManager.setStatus(SadaStrings.tr("تم نسخ الإحداثيات: $coords", "Coordinates copied: $coords"))
                                                         }
                                                 }

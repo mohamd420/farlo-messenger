@@ -69,6 +69,7 @@ fn header_mask(hdr_key: &[u8; 32], group_id: &str, epoch: u32, nonce: &[u8; 12])
     input.extend_from_slice(&epoch.to_be_bytes());
     input.extend_from_slice(nonce);
     let full = blake3::derive_key("farlo-v5-grp2-hdr-mask", &input);
+    input.zeroize();
     let mut out = [0u8; 12];
     out.copy_from_slice(&full[..12]);
     out
@@ -195,8 +196,9 @@ impl GroupSenderChain {
             tmp_ck = nck;
             tmp_n += 1;
         }
+        let next_cnt = counter.checked_add(1).ok_or(GroupRatchetError::InvalidPacket)?;
         let mut target_mk = kdf_msg_key(&tmp_ck, counter);
-        let final_ck = kdf_next_ck(&tmp_ck);
+        let mut final_ck = kdf_next_ck(&tmp_ck);
         tmp_ck.zeroize();
 
         let cipher = ChaCha20Poly1305::new((&target_mk).into());
@@ -207,7 +209,7 @@ impl GroupSenderChain {
             Ok(plain) => {
                 self.chain_key.zeroize();
                 self.chain_key = final_ck;
-                self.next_counter = counter + 1;
+                self.next_counter = next_cnt;
                 for (k, v) in new_skipped {
                     self.skipped.insert(k, v);
                     while self.skipped.len() > MAX_GRP_SKIP {
@@ -221,6 +223,7 @@ impl GroupSenderChain {
                 Ok(plain)
             }
             Err(_) => {
+                final_ck.zeroize();
                 for (_, mut v) in new_skipped {
                     v.zeroize();
                 }

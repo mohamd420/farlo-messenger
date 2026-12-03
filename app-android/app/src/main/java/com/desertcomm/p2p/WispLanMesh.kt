@@ -63,6 +63,14 @@ object WispLanMesh {
         }
     }
 
+    fun stop() {
+        running = false
+        runCatching { rxSocket?.close() }
+        rxSocket = null
+        runCatching { if (multicastLock?.isHeld == true) multicastLock?.release() }
+        multicastLock = null
+    }
+
     fun setForegroundPower(active: Boolean) {
         runCatching {
             val lock = multicastLock ?: return

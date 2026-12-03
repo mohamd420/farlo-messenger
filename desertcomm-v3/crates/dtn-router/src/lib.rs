@@ -132,19 +132,9 @@ impl BlindDtnStore {
     }
 
     pub fn remove_exact_payload(&mut self, target: &[u8]) -> bool {
-        let mut found_id = None;
-        for id in &self.order {
-            if let Ok(Some(pt)) = self.read_bundle_for_relay(id) {
-                if pt.as_slice() == target {
-                    found_id = Some(*id);
-                    break;
-                }
-            }
-        }
-        if let Some(id) = found_id {
-            if let Some(removed) = self.bundles.remove(&id) {
-                self.current_bytes = self.current_bytes.saturating_sub(removed.encrypted_blob.len());
-            }
+        let id = *blake3::hash(target).as_bytes();
+        if let Some(removed) = self.bundles.remove(&id) {
+            self.current_bytes = self.current_bytes.saturating_sub(removed.encrypted_blob.len());
             self.order.retain(|x| x != &id);
             return true;
         }

@@ -754,16 +754,14 @@ object HardwareKeystore {
     }
 
     fun clearPqSessionState(context: Context, destTag: String) {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val ed = prefs.edit()
-        prefs.all.keys.filter { it.startsWith("pq_") && it.contains(destTag) }.forEach { ed.remove(it) }
-        ed.apply()
+        context.getSharedPreferences("farlo_pq_sessions_v3", Context.MODE_PRIVATE)
+            .edit().remove(destTag).commit()
     }
 
     fun createBiometricCryptoObject(): android.hardware.biometrics.BiometricPrompt.CryptoObject? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
-        return runCatching {
-            val alias = "farlo_bio_unlock_v1"
+        val alias = "farlo_bio_unlock_v1"
+        return try {
             val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
             val key = (ks.getKey(alias, null) as? javax.crypto.SecretKey) ?: run {
                 val kg = javax.crypto.KeyGenerator.getInstance(android.security.keystore.KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
@@ -777,6 +775,11 @@ object HardwareKeystore {
             val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key)
             android.hardware.biometrics.BiometricPrompt.CryptoObject(cipher)
-        }.getOrNull()
+        } catch (_: android.security.keystore.KeyPermanentlyInvalidatedException) {
+            runCatching { java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(alias) } }
+            null
+        } catch (_: Exception) {
+            null
+        }
     }
 }

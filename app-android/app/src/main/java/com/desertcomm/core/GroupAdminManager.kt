@@ -56,14 +56,19 @@ object GroupAdminManager {
         members: List<GroupMemberInfo>,
         keyHashB64: String = ""
     ): SignedGroupRoster? {
-        val canon = canonicalRosterPayload(groupId, name, epoch, adminId, members, keyHashB64)
+        val cleanGroupId = groupId.uppercase()
+        val cleanName = name.trim().ifEmpty { cleanGroupId }
+        val cleanEpoch = epoch.coerceAtLeast(1)
+        val cleanAdminId = adminId.uppercase()
+        val cleanMembers = members.distinctBy { it.id.uppercase() }.sortedBy { it.id.uppercase() }
+        val canon = canonicalRosterPayload(cleanGroupId, cleanName, cleanEpoch, cleanAdminId, cleanMembers, keyHashB64)
         val sig = NativeBridgeV3.signSenderPayload(adminPriv, canon.toByteArray(Charsets.UTF_8)) ?: return null
         return SignedGroupRoster(
-            groupId = groupId.uppercase(),
-            name = name.trim().ifEmpty { groupId.uppercase() },
-            epoch = epoch.coerceAtLeast(1),
-            adminId = adminId.uppercase(),
-            members = members.distinctBy { it.id.uppercase() }.sortedBy { it.id.uppercase() },
+            groupId = cleanGroupId,
+            name = cleanName,
+            epoch = cleanEpoch,
+            adminId = cleanAdminId,
+            members = cleanMembers,
             adminSigB64 = Base64.encodeToString(sig, Base64.NO_WRAP),
             keyHashB64 = keyHashB64
         )

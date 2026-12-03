@@ -391,6 +391,8 @@ object BleManager {
         updateStatus(BleState.IDLE, "تم قطع الاتصال")
     }
 
+    fun disconnectActivePeer() { closeActiveSocket() }
+
     private fun closeActiveSocket() {
         try { dataOut?.close() } catch (_: Exception) {}
         try { activeSocket?.close() } catch (_: Exception) {}

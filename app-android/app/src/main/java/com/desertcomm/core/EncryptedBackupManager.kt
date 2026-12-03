@@ -43,7 +43,7 @@ object EncryptedBackupManager {
             if (k in skipKeys) return@forEach
             when (v) {
                 is String -> {
-                    if (k.startsWith("grp_chain_")) return@forEach
+                    if (k.startsWith("grp_chain_") || k.startsWith("pq_pending_")) return@forEach
                     if (k.startsWith("grp_key_")) {
                         val gid = k.removePrefix("grp_key_")
                         HardwareKeystore.getGroupKey(context, gid)?.let { rawGk ->
@@ -80,8 +80,10 @@ object EncryptedBackupManager {
 
         val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
         val key = deriveKey(password, salt)
-        val cipher = NativeBridgeV3.sealDtnBody(key, bundle.toString().toByteArray(Charsets.UTF_8))
-            ?: error("فشل تشفير النسخة الاحتياطية")
+        val cipher = try {
+            NativeBridgeV3.sealDtnBody(key, bundle.toString().toByteArray(Charsets.UTF_8))
+                ?: error("فشل تشفير النسخة الاحتياطية")
+        } finally { key.fill(0) }
 
         val payload = MAGIC +
             Base64.encodeToString(salt, Base64.NO_WRAP) + "|" +
@@ -120,15 +122,17 @@ object EncryptedBackupManager {
         val salt = Base64.decode(parts[0], Base64.NO_WRAP)
         val cipher = Base64.decode(parts[1], Base64.NO_WRAP)
         val key = deriveKey(password, salt)
-        val plain = NativeBridgeV3.openDtnBody(key, cipher)
-            ?: error("كلمة المرور خاطئة أو الملف تالف")
+        val plain = try {
+            NativeBridgeV3.openDtnBody(key, cipher)
+                ?: error("كلمة المرور خاطئة أو الملف تالف")
+        } finally { key.fill(0) }
 
         val bundle = JSONObject(String(plain, Charsets.UTF_8))
         val editor = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
         var restoredItems = 0
         val newlyImportedGroupIds = mutableSetOf<String>()
 
-        val allowedStrings = setOf("my_display_name", "app_lang_override", "network_e2ee_passphrase")
+        val allowedStrings = setOf("my_display_name", "app_lang_override")
         val allowedBooleans = setOf("ui_dark_mode", "notif_muted", "online_relay_enabled", "tor_proxy_enabled", "screen_security_enabled")
         val allowedSets = setOf("saved_peer_ids", "saved_groups", "peer_nicknames", "blocked_peers", "verified_peers_v1", "hidden_chats_v1")
         fun isAllowedStrKey(k: String): Boolean = allowedStrings.contains(k) || k.startsWith("pub_DC-") || k.startsWith("grp_key_GRP-") || k.startsWith("verified_fp_DC-")
