@@ -1,12 +1,12 @@
-# Security Policy — Farlo Messenger (v5.2.6)
+# Security Policy — Farlo Messenger (v5.2.7)
 
 ## Supported Version
 | Version | Status |
 |---|---|
-| `v5.2.6` | Active (Current Release) |
-| `< v5.2.6` | Unsupported |
+| `v5.2.7` | Active (Current Release) |
+| `< v5.2.7` | Unsupported |
 
-## Implemented Protections in v5.2.6
+## Implemented Protections in v5.2.7
 - **Open-Source Rust Core (`libdesertcomm_v3.so`)**: Compiled from `desertcomm-v3` (`cargo test -p blind-crypto -p dtn-router`) with `OsRng` for DTN nonces, `zeroize::Zeroizing` on FFI key buffers, per-session bounded BLE ephemeral key map (`bleComputeSharedKeyFor`), and `was_contributory()` checks across all X25519 Diffie-Hellman operations (including `PqRatchetSession::init_sender`, `hybrid_pq_initiate`, `hybrid_pq_respond`, and `dh_ratchet_step`).
 - **128-Bit Key-Bound Identity & Safety Numbers**: `DC-{32hex}` derived from `BLAKE3(Ed25519 || X25519)` with strict verification on QR scan and every message (`MSG2|v5`). Safety number verification requires a matching `verified_fp_*` fingerprint (and restores verified fingerprints safely from backups).
 - **1-to-1 Hybrid Post-Quantum Double Ratchet (`PQR2:`)**: `ML-KEM-768 + X25519`, atomic verify-before-commit decrypt, encrypted 36-byte headers, zero cleartext sender tags, and synchronous Keystore AES-GCM persistence with `pq_sess|<peerTag>` AAD.
@@ -19,7 +19,7 @@
 - **Database & Group Protocol (`v6.0`)**: `SQLCipher` database migration and full `OpenMLS` authenticated group membership.
 - **Assurance**: Reproducible CI builds (GitHub Actions / F-Droid) and an independent third-party cryptographic audit.
 
-> **Disclosure:** Farlo `v5.2.6` has undergone iterative static security audits and live device testing, but has **not** yet completed a formal independent third-party cryptographic audit.
+> **Disclosure:** Farlo `v5.2.7` has undergone iterative static security audits and live device testing, but has **not** yet completed a formal independent third-party cryptographic audit.
 
 ## Reporting a Vulnerability
 Please report security issues privately via GitHub Security Advisories on `mohamd420/farlo-messenger` before public disclosure.
