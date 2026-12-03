@@ -1,4 +1,4 @@
-# Threat Model — Farlo Messenger (v5.2.0)
+# Threat Model — Farlo Messenger (v5.2.7)
 
 ## 1. Security Goals
 Farlo Messenger is designed to provide confidential, integrity-protected, and censorship-resilient messaging both **online** (Nostr `kind 1059` + optional fail-closed Embedded Tor) and **off-grid** (BLE L2CAP + Wi-Fi Direct + Blind-Hop DTN) with zero Google Play Services dependencies.
@@ -13,4 +13,4 @@ Farlo Messenger is designed to provide confidential, integrity-protected, and ce
 - **Global Metadata Correlation**: Static Nostr `#p` subscription tags and static BLE advertisement prefixes (`myId.take(11)`) can still correlate presence/group membership; rotating tags & beacons are planned for `v6.0`.
 - **Compromised / Rooted OS**: A privileged attacker with live memory access or root privileges on an unlocked device is outside the threat model.
 - **Protocol Upgrades (`v6.0`)**: Per-step `hdr_key` rotation and `PN` field in `PQR3:`, `SQLCipher` database migration, and `OpenMLS` group membership.
-- **Independent Formal Audit**: Farlo `v5.2.0` has passed iterative static security reviews and automated tests, but has not yet undergone a formal third-party cryptographic audit.
+- **Independent Formal Audit**: Farlo `v5.2.7` has passed iterative static security reviews and automated tests, but has not yet undergone a formal third-party cryptographic audit.
