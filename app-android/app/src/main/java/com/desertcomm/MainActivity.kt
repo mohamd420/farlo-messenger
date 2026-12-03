@@ -2264,7 +2264,7 @@ fun ChatApp(
                                         }
                                         if (kind == "HDIMG" && localFile != null) {
                                             val imgBytes = remember(localFile) { com.desertcomm.core.EncryptedMediaTransfer.decryptVaultBytes(context, keyB64) }
-                                            val bmp = remember(imgBytes) { imgBytes?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) } }
+                                            val bmp = remember(imgBytes) { imgBytes?.let { ImageHelper.decodeSafeBitmap(it) } }
                                             if (bmp != null) {
                                                 Image(
                                                     bitmap = bmp.asImageBitmap(),

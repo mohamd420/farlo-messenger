@@ -416,7 +416,7 @@ object HardwareKeystore {
         }
         val legacy = MessageDigest.getInstance("SHA-256").digest("SADA-PIN:$pin".toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
-        if (decoded == legacy) { setAppLockPin(context, pin); return true }
+        if (MessageDigest.isEqual(decoded.toByteArray(Charsets.UTF_8), legacy.toByteArray(Charsets.UTF_8))) { setAppLockPin(context, pin); return true }
         return false
     }
 

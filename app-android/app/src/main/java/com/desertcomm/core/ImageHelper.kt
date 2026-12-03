@@ -7,13 +7,29 @@ import android.net.Uri
 import android.os.Build
 import android.util.Base64
 import android.util.LruCache
+import com.desertcomm.p2p.NostrCrypto
 import java.io.ByteArrayOutputStream
 
 object ImageHelper {
-    private val bitmapCache = LruCache<Int, Bitmap>(40)
+    private const val MAX_DECODE_DIM = 2048
+    private const val MAX_DECODE_PIXELS = 36_000_000L
+    private val bitmapCache = LruCache<String, Bitmap>(40)
+
+    fun decodeSafeBitmap(bytes: ByteArray, maxDim: Int = MAX_DECODE_DIM): Bitmap? = runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val w = bounds.outWidth
+        val h = bounds.outHeight
+        if (w <= 0 || h <= 0 || w.toLong() * h.toLong() > MAX_DECODE_PIXELS) return@runCatching null
+        var sample = 1
+        while (w / sample > maxDim || h / sample > maxDim) sample *= 2
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+    }.getOrNull()
+
     fun compressUriToBase64(context: Context, uri: Uri, maxDim: Int = 512, quality: Int = 45): Result<String> = runCatching {
-        val input = context.contentResolver.openInputStream(uri) ?: error("تعذر فتح الصورة")
-        val original = input.use { BitmapFactory.decodeStream(it) } ?: error("صورة غير صالحة")
+        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("Could not open image")
+        val original = decodeSafeBitmap(bytes, maxDim = MAX_DECODE_DIM) ?: error("Invalid or oversized image")
         val scale = minOf(1f, maxDim.toFloat() / maxOf(original.width, original.height).coerceAtLeast(1))
         val w = (original.width * scale).toInt().coerceAtLeast(1)
         val h = (original.height * scale).toInt().coerceAtLeast(1)
@@ -33,11 +49,11 @@ object ImageHelper {
     }
 
     fun decodeBase64ToBitmap(b64: String): Bitmap? {
-        val key = b64.hashCode()
+        val key = NostrCrypto.sha256Hex(b64)
         bitmapCache.get(key)?.let { return it }
         return runCatching {
             val bytes = Base64.decode(b64, Base64.NO_WRAP)
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.also { bitmapCache.put(key, it) }
+            decodeSafeBitmap(bytes)?.also { bitmapCache.put(key, it) }
         }.getOrNull()
     }
 }
