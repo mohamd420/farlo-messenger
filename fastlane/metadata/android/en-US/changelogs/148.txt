@@ -1,0 +1,4 @@
+- Filtered rotating FARLO-* BLE beacons out of the Chats list.
+- Enabled connecting to any nearby BLE mesh peer from active chats.
+- Added a 10-second watchdog timeout on BLE L2CAP connect().
+- Added automated source-to-binary Rust .so verification in GitHub Actions CI.
