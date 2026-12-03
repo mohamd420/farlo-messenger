@@ -1,0 +1,1 @@
+Hybrid online & off-grid E2EE messenger (Nostr, Tor, BLE, Wi-Fi Direct).

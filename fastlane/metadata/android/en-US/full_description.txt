@@ -1,0 +1,8 @@
+Farlo Messenger is a self-contained, open-source (GPL-3.0) Android messenger written in Kotlin and backed by a Rust cryptographic core. It keeps private communication working both over the internet and completely off-grid.
+
+Key Features:
+- Hybrid Online & Off-Grid Transport: Communicates over decentralized Nostr relays (with optional built-in fail-closed Tor) when online, and falls back to Bluetooth LE (L2CAP), Wi-Fi Direct, and Blind-Hop DTN store-and-forward when off-grid.
+- Post-Quantum End-to-End Encryption: Hybrid ML-KEM-768 + X25519 double ratchet in Rust with rolling header keys, Ed25519 identity verification, and QR safety-number scanning.
+- Rich Messaging & Calls: Encrypted text, voice notes (decrypted in RAM), images, videos, files, location sharing, encrypted groups, live Push-to-Talk (PTT), and WebRTC voice/video calls with optional self-hosted TURN.
+- Zero Accounts & Zero Trackers: No phone number, no email, no Google Play Services (GMS), no FCM, and no analytics.
+- Bilingual Interface: Full English and Arabic support.

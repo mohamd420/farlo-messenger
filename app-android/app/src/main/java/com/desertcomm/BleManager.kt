@@ -233,7 +233,12 @@ object BleManager {
             try {
                 closeActiveSocket()
                 val sock = device.createInsecureL2capChannel(peer.psm)
+                val connectDone = AtomicBoolean(false)
+                mainHandler.postDelayed({
+                    if (!connectDone.get()) { runCatching { sock.close() } }
+                }, 10_000L)
                 sock.connect()
+                connectDone.set(true)
                 isConnecting.set(false)
                 attachSocket(sock, serverMode = false)
             } catch (e: Exception) {

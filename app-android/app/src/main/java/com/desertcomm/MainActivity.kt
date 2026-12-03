@@ -627,7 +627,7 @@ fun ChatApp(
 
     val isSecure = bleState == BleState.CONNECTED_SECURE && ChatRepository.sessionKey != null
     val displayStatus = packetProgress?.let { (s, t) -> SadaStrings.tr("جاري الإرسال $s/$t...", "Sending $s/$t...") } ?: bleStatusText
-    val allChatIds = (groups.keys + savedPeers + peers.map { it.id } + conversations.keys).distinct()
+    val allChatIds = (groups.keys + savedPeers + conversations.keys).filterNot { it.startsWith("FARLO-") }.distinct()
 
     // ===================== الحوارات (Dialogs) =====================
     if (showSettingsDialog) {
@@ -1932,7 +1932,7 @@ fun ChatApp(
         val alias = nicknames[currentChat]
         val displayName = alias ?: groups[currentChat] ?: peerProfileNames[currentChat.uppercase()] ?: currentChat
         val chatMessages = (conversations[currentChat] ?: emptyList()).filterNot { it.text.startsWith("WEBRTC_") || it.text.startsWith("PTT_LIVE|") || it.text.startsWith("CALL_") }
-        val nearbyPeer = peers.firstOrNull { it.id == currentChat }
+        val nearbyPeer = peers.firstOrNull { it.id == currentChat } ?: peers.firstOrNull()
         val listState = rememberLazyListState()
 
         LaunchedEffect(chatMessages.size) {

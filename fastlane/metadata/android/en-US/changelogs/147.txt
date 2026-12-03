@@ -1,0 +1,4 @@
+- Hybrid PQ double ratchet with rolling header keys and skipped-key recovery.
+- Rotating BLE advertisement beacons and daily rotating group Nostr tags.
+- Fail-closed Embedded Tor with WispLanMesh isolation and DNS leak protection.
+- Strong biometric app lock (CryptoObject), R8 obfuscation, and Rust memory zeroization.
