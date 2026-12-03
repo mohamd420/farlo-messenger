@@ -20,7 +20,7 @@ object EncryptedBackupManager {
 
     private fun deriveKey(password: String, salt: ByteArray): ByteArray {
         val spec = PBEKeySpec(password.toCharArray(), salt, 210_000, 256)
-        return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        return try { SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded } finally { spec.clearPassword() }
     }
 
     fun exportEncryptedBackup(context: Context, password: String): Result<String> = runCatching {

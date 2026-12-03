@@ -251,7 +251,8 @@ object EncryptedMediaTransfer {
             repeat(4) {
                 validateSafeUrl(currentUrl)
                 val rb = Request.Builder().url(currentUrl).header("User-Agent", "Mozilla/5.0").get()
-                if (currentUrl.contains("filebin.net")) rb.header("Cookie", "verified=2024-05-24")
+                val reqHost = runCatching { java.net.URI(currentUrl).host?.lowercase() }.getOrNull()
+                if (reqHost == "filebin.net" || reqHost?.endsWith(".filebin.net") == true) rb.header("Cookie", "verified=2024-05-24")
                 client.newCall(rb.build()).execute().use { resp ->
                     if (resp.code in 301..308) {
                         val loc = resp.header("Location") ?: error("Empty redirect")

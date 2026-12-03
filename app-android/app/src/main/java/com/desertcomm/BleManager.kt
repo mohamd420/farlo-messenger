@@ -252,8 +252,13 @@ object BleManager {
                     }
                     val payload = ByteArray(len)
                     input.readFully(payload)
-                    if (!isHandshakeCompleted && payload.size == 160) {
-                        onHandshakeReceived?.invoke(payload)
+                    if (!isHandshakeCompleted) {
+                        if (payload.size == 168) {
+                            onHandshakeReceived?.invoke(payload)
+                        } else {
+                            Log.w(TAG, "Closing socket on invalid pre-handshake frame (${payload.size} bytes)")
+                            try { socket.close() } catch (_: Exception) {}
+                        }
                     } else {
                         onDataReceived?.invoke(payload)
                     }

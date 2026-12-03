@@ -125,9 +125,25 @@ object HardwareKeystore {
     }
 
     fun persistDtnBundles(context: Context, bundles: List<ByteArray>) {
+        val file = java.io.File(context.filesDir, "farlo_dtn_queue.bin")
+        val tmp = java.io.File(context.filesDir, "farlo_dtn_queue.bin.tmp")
+        var totalBytes = 0
+        val capped = mutableListOf<ByteArray>()
+        for (b in bundles) {
+            if (b.size in 1..65_536 && totalBytes + b.size <= 4 * 1024 * 1024) {
+                capped.add(b)
+                totalBytes += b.size
+            }
+        }
+        runCatching {
+            java.io.DataOutputStream(java.io.BufferedOutputStream(java.io.FileOutputStream(tmp))).use { dos ->
+                dos.writeInt(capped.size)
+                for (b in capped) { dos.writeInt(b.size); dos.write(b) }
+            }
+            if (!tmp.renameTo(file)) { tmp.copyTo(file, overwrite = true); tmp.delete() }
+        }
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val encoded = bundles.map { Base64.encodeToString(it, Base64.NO_WRAP) }.toSet()
-        prefs.edit().putStringSet("persisted_dtn_bundles", encoded).apply()
+        if (prefs.contains("persisted_dtn_bundles")) prefs.edit().remove("persisted_dtn_bundles").apply()
     }
 
     fun isScreenSecurityEnabled(context: Context): Boolean {
@@ -181,9 +197,27 @@ object HardwareKeystore {
     }
 
     fun loadPersistedDtnBundles(context: Context): List<ByteArray> {
+        val file = java.io.File(context.filesDir, "farlo_dtn_queue.bin")
+        if (file.exists()) {
+            return runCatching {
+                java.io.DataInputStream(java.io.BufferedInputStream(java.io.FileInputStream(file))).use { dis ->
+                    val count = dis.readInt().coerceIn(0, 2048)
+                    val out = ArrayList<ByteArray>(count)
+                    var total = 0
+                    repeat(count) {
+                        val len = dis.readInt()
+                        if (len !in 1..65_536 || total + len > 4 * 1024 * 1024) return@use out
+                        val buf = ByteArray(len); dis.readFully(buf); out.add(buf); total += len
+                    }
+                    out
+                }
+            }.getOrDefault(emptyList())
+        }
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val raw = prefs.getStringSet("persisted_dtn_bundles", emptySet()) ?: emptySet()
-        return raw.mapNotNull { runCatching { Base64.decode(it, Base64.NO_WRAP) }.getOrNull() }
+        val migrated = raw.mapNotNull { runCatching { Base64.decode(it, Base64.NO_WRAP) }.getOrNull() }
+        if (migrated.isNotEmpty()) persistDtnBundles(context, migrated)
+        return migrated
     }
 
 
@@ -258,7 +292,7 @@ object HardwareKeystore {
     fun savePeerPublicKey(context: Context, peerId: String, pubKey: ByteArray): Boolean {
         if (pubKey.size != 32) return false
         val normId = peerId.trim().uppercase()
-        if (normId.startsWith("DC-") && deriveIdFromPubKey(pubKey) != normId) return false
+        if (normId.startsWith("DC-")) return false
         val existing = getPeerPublicKey(context, normId)
         if (existing != null) return existing.contentEquals(pubKey)
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -376,7 +410,9 @@ object HardwareKeystore {
         val map = getAllGroups(context).toMutableMap()
         map.remove(cleanId)
         val encoded = map.entries.map { "${it.key}=${it.value}" }.toSet()
-        prefs.edit().putStringSet("saved_groups", encoded).remove("grp_key_$cleanId").remove("grp_epoch_$cleanId").apply()
+        val ed = prefs.edit().putStringSet("saved_groups", encoded).remove("grp_key_$cleanId").remove("grp_epoch_$cleanId")
+        prefs.all.keys.filter { it.startsWith("grp_chain_${cleanId}_") }.forEach { ed.remove(it) }
+        ed.apply()
         return map
     }
 
@@ -390,14 +426,16 @@ object HardwareKeystore {
         } else {
             val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
             val spec = javax.crypto.spec.PBEKeySpec(pin.toCharArray(), salt, 100_000, 256)
-            val dk = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+            val dk = try { javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded } finally { spec.clearPassword() }
             val raw = "pbkdf2:" + Base64.encodeToString(salt, Base64.NO_WRAP) + ":" + Base64.encodeToString(dk, Base64.NO_WRAP)
+            dk.fill(0)
             val wrapped = encryptKeystoreAad(raw.toByteArray(Charsets.UTF_8), "app_lock_pin") ?: return
             prefs.edit().putString("app_lock_pin_hash", wrapped).commit()
         }
     }
 
     fun verifyAppLockPin(context: Context, pin: String): Boolean {
+        if (getPinLockoutRemainingMs(context) > 0L) return false
         val stored = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString("app_lock_pin_hash", null) ?: return true
         val decoded = if (stored.startsWith("enc:")) {
@@ -409,8 +447,9 @@ object HardwareKeystore {
             val salt = Base64.decode(p[1], Base64.NO_WRAP)
             val expected = Base64.decode(p[2], Base64.NO_WRAP)
             val spec = javax.crypto.spec.PBEKeySpec(pin.toCharArray(), salt, 100_000, 256)
-            val actual = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+            val actual = try { javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded } finally { spec.clearPassword() }
             val ok = MessageDigest.isEqual(expected, actual)
+            actual.fill(0)
             if (ok && !stored.startsWith("enc:")) setAppLockPin(context, pin)
             return ok
         }
@@ -527,15 +566,20 @@ object HardwareKeystore {
         val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getKey(PQ_KEY_ALIAS, null) as? javax.crypto.SecretKey)?.let { cachedPqKey = it; return it }
         val kg = javax.crypto.KeyGenerator.getInstance(android.security.keystore.KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-        kg.init(
-            android.security.keystore.KeyGenParameterSpec.Builder(
-                PQ_KEY_ALIAS,
-                android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or android.security.keystore.KeyProperties.PURPOSE_DECRYPT
-            ).setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(256)
-                .build()
-        )
+        val builder = android.security.keystore.KeyGenParameterSpec.Builder(
+            PQ_KEY_ALIAS,
+            android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or android.security.keystore.KeyProperties.PURPOSE_DECRYPT
+        ).setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                builder.setIsStrongBoxBacked(true)
+                kg.init(builder.build())
+                return kg.generateKey().also { cachedPqKey = it }
+            } catch (_: Exception) { builder.setIsStrongBoxBacked(false) }
+        }
+        kg.init(builder.build())
         return kg.generateKey().also { cachedPqKey = it }
     }
 
@@ -661,11 +705,10 @@ object HardwareKeystore {
     fun savePeerKeysV5(context: Context, peerId: String, xPub: ByteArray, edPub: ByteArray): Boolean {
         if (xPub.size != 32 || edPub.size != 32) return false
         val normId = peerId.trim().uppercase()
-        if (normId.startsWith("DC-") && normId.length == 35) {
+        if (normId.startsWith("DC-")) {
+            if (normId.length != 35) return false
             val expected = deriveIdV5(edPub, xPub) ?: return false
             if (expected != normId) return false
-        } else if (normId.startsWith("DC-") && deriveIdFromPubKey(xPub) != normId) {
-            return false
         }
         val exX = getPeerPublicKey(context, normId)
         if (exX != null && !exX.contentEquals(xPub)) return false
@@ -683,5 +726,57 @@ object HardwareKeystore {
         val normId = peerId.trim().uppercase()
         val b64 = context.getSharedPreferences("farlo_ed_pins", Context.MODE_PRIVATE).getString(normId, null) ?: return null
         return runCatching { Base64.decode(b64, Base64.NO_WRAP) }.getOrNull()?.takeIf { it.size == 32 }
+    }
+
+    fun savePendingPqKeys(context: Context, peerId: String, dk: ByteArray, ratchetPriv: ByteArray): Boolean {
+        val normId = peerId.trim().uppercase()
+        val payload = "${System.currentTimeMillis()}|${Base64.encodeToString(dk, Base64.NO_WRAP)}|${Base64.encodeToString(ratchetPriv, Base64.NO_WRAP)}"
+        val wrapped = encryptKeystoreAad(payload.toByteArray(Charsets.UTF_8), "pq_pending|$normId") ?: return false
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putString("pq_pending_$normId", wrapped).commit()
+    }
+
+    fun loadPendingPqKeys(context: Context, peerId: String): Pair<ByteArray, ByteArray>? {
+        val normId = peerId.trim().uppercase()
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val wrapped = prefs.getString("pq_pending_$normId", null) ?: return null
+        val plain = decryptKeystoreAad(wrapped, "pq_pending|$normId")?.toString(Charsets.UTF_8) ?: return null
+        val parts = plain.split("|", limit = 3)
+        if (parts.size != 3) return null
+        val ts = parts[0].toLongOrNull() ?: return null
+        if (System.currentTimeMillis() - ts > 86_400_000L) { prefs.edit().remove("pq_pending_$normId").apply(); return null }
+        val dk = runCatching { Base64.decode(parts[1], Base64.NO_WRAP) }.getOrNull() ?: return null
+        val rp = runCatching { Base64.decode(parts[2], Base64.NO_WRAP) }.getOrNull()?.takeIf { it.size == 32 } ?: return null
+        return dk to rp
+    }
+
+    fun clearPendingPqKeys(context: Context, peerId: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().remove("pq_pending_${peerId.trim().uppercase()}").apply()
+    }
+
+    fun clearPqSessionState(context: Context, destTag: String) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val ed = prefs.edit()
+        prefs.all.keys.filter { it.startsWith("pq_") && it.contains(destTag) }.forEach { ed.remove(it) }
+        ed.apply()
+    }
+
+    fun createBiometricCryptoObject(): android.hardware.biometrics.BiometricPrompt.CryptoObject? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
+        return runCatching {
+            val alias = "farlo_bio_unlock_v1"
+            val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            val key = (ks.getKey(alias, null) as? javax.crypto.SecretKey) ?: run {
+                val kg = javax.crypto.KeyGenerator.getInstance(android.security.keystore.KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+                val b = android.security.keystore.KeyGenParameterSpec.Builder(
+                    alias, android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or android.security.keystore.KeyProperties.PURPOSE_DECRYPT
+                ).setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setUserAuthenticationRequired(true)
+                kg.init(b.build()); kg.generateKey()
+            }
+            val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key)
+            android.hardware.biometrics.BiometricPrompt.CryptoObject(cipher)
+        }.getOrNull()
     }
 }

@@ -220,20 +220,27 @@ class MainActivity : ComponentActivity() {
                                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                                             TextButton(onClick = {
                                                 runCatching {
-                                                    val prompt = android.hardware.biometrics.BiometricPrompt.Builder(this@MainActivity)
+                                                    val builder = android.hardware.biometrics.BiometricPrompt.Builder(this@MainActivity)
                                                         .setTitle(SadaStrings.tr("فتح فارلو بالبصمة", "Unlock Farlo with Biometrics"))
                                                         .setNegativeButton("إلغاء", mainExecutor) { _, _ -> }
-                                                        .build()
-                                                    prompt.authenticate(
-                                                        android.os.CancellationSignal(),
-                                                        mainExecutor,
-                                                        object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
-                                                            override fun onAuthenticationSucceeded(result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult?) {
-                                                                isDuressMode = false
-                                                                appUnlockedState = true
+                                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                                        builder.setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                                                    }
+                                                    val prompt = builder.build()
+                                                    val bioCrypto = HardwareKeystore.createBiometricCryptoObject()
+                                                    val cb = object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+                                                        override fun onAuthenticationSucceeded(result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult?) {
+                                                            if (bioCrypto != null) {
+                                                                val okCipher = runCatching { result?.cryptoObject?.cipher?.doFinal("farlo-bio".toByteArray()) != null }.getOrDefault(false)
+                                                                if (!okCipher) return
                                                             }
+                                                            HardwareKeystore.resetPinFailures(this@MainActivity)
+                                                            isDuressMode = false
+                                                            appUnlockedState = true
                                                         }
-                                                    )
+                                                    }
+                                                    if (bioCrypto != null) prompt.authenticate(bioCrypto, android.os.CancellationSignal(), mainExecutor, cb)
+                                                    else prompt.authenticate(android.os.CancellationSignal(), mainExecutor, cb)
                                                 }
                                             }) { Text(tr.biometricBtn) }
                                         }

@@ -63,6 +63,7 @@ object NativeBridgeV3 {
     external fun pqExportSession(peerId: String): ByteArray?
     external fun pqImportSession(peerId: String, state: ByteArray): Boolean
     external fun pqHasSession(peerId: String): Boolean
+    external fun pqRemoveSession(peerId: String): Boolean
     external fun grpRatchetEncrypt(groupId: String, senderId: String, rootKey: ByteArray, epoch: Int, stateBytes: ByteArray?, plaintext: ByteArray): ByteArray?
     external fun grpRatchetDecrypt(groupId: String, rootKey: ByteArray, epoch: Int, stateBytes: ByteArray?, packet: ByteArray): ByteArray?
     external fun grpPeekSenderTag(groupId: String, hdrKey: ByteArray, packet: ByteArray): ByteArray?

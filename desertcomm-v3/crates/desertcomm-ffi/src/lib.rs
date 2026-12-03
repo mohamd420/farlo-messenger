@@ -166,6 +166,18 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_openRaptorQ(
     let mut cfg_arr = [0u8; 12];
     cfg_arr.copy_from_slice(&cfg_bytes);
     let cfg = raptorq::ObjectTransmissionInformation::deserialize(&cfg_arr);
+    if cfg.transfer_length() == 0
+        || cfg.transfer_length() > 2 * 1024 * 1024
+        || cfg.symbol_size() < 16
+        || cfg.symbol_size() > 4096
+        || cfg.source_blocks() < 1
+        || cfg.source_blocks() > 16
+        || cfg.symbol_alignment() == 0
+        || len > 4097
+    {
+        throw(&mut env, "RaptorQ OTI bounds exceeded");
+        return std::ptr::null_mut();
+    }
 
     let mut raw_pkts = Vec::with_capacity(len - 1);
     for i in 1..len {
@@ -178,9 +190,12 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_openRaptorQ(
         }
     }
 
-    let framed = match fec_interleaver::raptorq_decode(cfg, &raw_pkts) {
-        Ok(d) => d,
-        Err(e) => { throw(&mut env, &e.to_string()); return std::ptr::null_mut(); }
+    let framed = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        fec_interleaver::raptorq_decode(cfg, &raw_pkts)
+    })) {
+        Ok(Ok(d)) => d,
+        Ok(Err(e)) => { throw(&mut env, &e.to_string()); return std::ptr::null_mut(); }
+        Err(_) => { throw(&mut env, "RaptorQ decoder panic"); return std::ptr::null_mut(); }
     };
     if framed.len() < 24 {
         throw(&mut env, "corrupt decrypted frame");
@@ -838,6 +853,17 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_pqRatchetDecryptA
         None
     });
     res.and_then(|v| env.byte_array_from_slice(&v).ok()).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_pqRemoveSession(
+    mut env: JNIEnv,
+    _this: JObject,
+    peer_id: JString,
+) -> jboolean {
+    let Ok(pid): Result<String, _> = env.get_string(&peer_id).map(|s| s.into()) else { return 0; };
+    let removed = PQ_SESSIONS.lock().ok().map(|mut map| map.remove(&pid).is_some()).unwrap_or(false);
+    if removed { 1 } else { 0 }
 }
 
 #[no_mangle]

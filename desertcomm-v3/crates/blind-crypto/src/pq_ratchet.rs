@@ -239,12 +239,16 @@ impl PqRatchetSession {
             return Ok(pt);
         }
 
+        if Some(hdr_pub) != self.peer_dh_pub {
+            if (n as usize) > MAX_JUMP { return Err("skip window exceeded"); }
+        } else {
+            if n < self.nr { return Err("stale or replayed message number"); }
+            if (n - self.nr) as usize > MAX_JUMP { return Err("skip window exceeded"); }
+        }
         let mut trial = self.clone();
         if Some(hdr_pub) != trial.peer_dh_pub {
             trial.dh_ratchet_step(hdr_pub)?;
         }
-        if n < trial.nr { return Err("stale or replayed message number"); }
-        if (n - trial.nr) as usize > MAX_JUMP { return Err("skip window exceeded"); }
 
         while trial.nr < n {
             if trial.skipped.len() >= MAX_SKIP {

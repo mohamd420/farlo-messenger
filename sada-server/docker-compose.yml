@@ -40,3 +40,5 @@ services:
       - "--denied-peer-ip=100.64.0.0-100.127.255.255"
       - "--denied-peer-ip=::ffff:0.0.0.0-::ffff:255.255.255.255"
       - "--no-cli"
+      - "--cert=/etc/coturn/certs/fullchain.pem"
+      - "--pkey=/etc/coturn/certs/privkey.pem"
