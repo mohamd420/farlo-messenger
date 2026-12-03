@@ -601,8 +601,9 @@ object ChatRepository {
 
                 val matchedGroupId = _groups.value.keys.firstOrNull { blindDestTag(it) == destTag }
                 if (matchedGroupId != null && rawBody.startsWith("GRP2:")) {
+            var grpDecOk = false
             if (true) {
-                var grpDecOk = false; val gKey = HardwareKeystore.getGroupKey(appContext, matchedGroupId)
+                val gKey = HardwareKeystore.getGroupKey(appContext, matchedGroupId)
                 if (gKey != null) {
                     val epNow = HardwareKeystore.getGroupEpoch(appContext, matchedGroupId)
                     val pktRaw = runCatching { Base64.decode(rawBody.removePrefix("GRP2:"), Base64.NO_WRAP) }.getOrNull()
