@@ -9,14 +9,7 @@ object NativeBridge {
         NativeBridgeV3.bleGenerateSessionKey()?.takeIf { it.size == 32 }
             ?: error("Invalid BLE ephemeral key from Rust")
     }
-
-    fun safeComputeSharedKey(peerPublicKey: ByteArray): Result<ByteArray> = runCatching {
-        require(peerPublicKey.size == 32) { "Peer key must be 32 bytes, got ${peerPublicKey.size}" }
-        NativeBridgeV3.bleComputeSharedKey(peerPublicKey)?.takeIf { it.size == 32 }
-            ?: error("Null BLE shared key from Rust")
-    }
-
-    fun safeComputeSharedKeyFor(myPublicKey: ByteArray, peerPublicKey: ByteArray): Result<ByteArray> = runCatching {
+fun safeComputeSharedKeyFor(myPublicKey: ByteArray, peerPublicKey: ByteArray): Result<ByteArray> = runCatching {
         require(myPublicKey.size == 32 && peerPublicKey.size == 32) { "BLE keys must be 32 bytes" }
         NativeBridgeV3.bleComputeSharedKeyFor(myPublicKey, peerPublicKey)?.takeIf { it.size == 32 }
             ?: error("Null BLE shared key from Rust")

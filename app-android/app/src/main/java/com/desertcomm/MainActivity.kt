@@ -688,11 +688,13 @@ fun ChatApp(
                             torProxyEnabled = on
                             HardwareKeystore.setTorProxyEnabled(context, on)
                             if (on) {
+                                com.desertcomm.p2p.WispLanMesh.stop()
                                 android.widget.Toast.makeText(context, SadaStrings.tr("جاري تشغيل نواة Tor المدمجة (10-20 ثانية)...", "Starting built-in Tor (10-20s)..."), android.widget.Toast.LENGTH_LONG).show()
                                 com.desertcomm.p2p.OnlineBlindRelay.setTorRequired(true); com.desertcomm.p2p.EmbeddedTorManager.start(context) { p -> OnlineBlindRelay.setTorEnabled(true, p) }
                             } else {
                                 com.desertcomm.p2p.EmbeddedTorManager.stop(context)
                                 OnlineBlindRelay.setTorEnabled(false)
+                                com.desertcomm.p2p.WispLanMesh.start(context)
                             }
                         })
                     }

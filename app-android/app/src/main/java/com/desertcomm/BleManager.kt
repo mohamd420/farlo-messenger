@@ -158,7 +158,9 @@ object BleManager {
         }
 
         if (!isAdvertising && localPsm > 0) {
-            val payload = "${myId.take(11)}|$localPsm".toByteArray(Charsets.UTF_8)
+            val slot = System.currentTimeMillis() / 900_000L
+            val rot = java.security.MessageDigest.getInstance("SHA-256").digest("BLE-ADV|$myId|$slot".toByteArray(Charsets.UTF_8)).take(4).joinToString("") { "%02X".format(it) }
+            val payload = "FARLO-$rot|$localPsm".toByteArray(Charsets.UTF_8)
             val settings = AdvertiseSettings.Builder()
                 .setAdvertiseMode(if (highPowerMode) AdvertiseSettings.ADVERTISE_MODE_BALANCED else AdvertiseSettings.ADVERTISE_MODE_LOW_POWER)
                 .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)

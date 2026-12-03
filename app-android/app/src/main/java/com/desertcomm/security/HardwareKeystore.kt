@@ -705,11 +705,9 @@ object HardwareKeystore {
     fun savePeerKeysV5(context: Context, peerId: String, xPub: ByteArray, edPub: ByteArray): Boolean {
         if (xPub.size != 32 || edPub.size != 32) return false
         val normId = peerId.trim().uppercase()
-        if (normId.startsWith("DC-")) {
-            if (normId.length != 35) return false
-            val expected = deriveIdV5(edPub, xPub) ?: return false
-            if (expected != normId) return false
-        }
+        if (!Regex("^DC-[0-9A-F]{32}$").matches(normId)) return false
+        val expected = deriveIdV5(edPub, xPub) ?: return false
+        if (expected != normId) return false
         val exX = getPeerPublicKey(context, normId)
         if (exX != null && !exX.contentEquals(xPub)) return false
         val edPrefs = context.getSharedPreferences("farlo_ed_pins", Context.MODE_PRIVATE)

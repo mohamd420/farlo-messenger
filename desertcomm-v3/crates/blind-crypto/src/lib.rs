@@ -1,5 +1,6 @@
 //! طبقة التعمية، الهوية، واللقاء الزمكاني (v3.1)
 
+#[cfg(feature = "legacy-elligator2")]
 pub mod elligator2;
 pub mod pq_ratchet;
 
@@ -183,6 +184,7 @@ mod tests {
     use super::*;
     use rand::rngs::OsRng;
 
+    #[cfg(feature = "legacy-elligator2")]
     #[test]
     fn test_elligator2_roundtrip() {
         let mut rng = OsRng;

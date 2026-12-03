@@ -73,7 +73,7 @@ object OnlineBlindRelay {
         client = buildClient(useTor, port)
         if (enabled && subscribedTopics.isNotEmpty()) {
             connectAllNostrRelays()
-            if (!baseUrl.contains("ntfy.sh")) connectNtfyWebSocket()
+            if (!isDefaultNtfyHost(baseUrl)) connectNtfyWebSocket()
         }
     }
 
@@ -124,6 +124,11 @@ object OnlineBlindRelay {
     var onEnvelopeReceived: ((String) -> Unit)? = null
     var onRelayConnected: (() -> Unit)? = null
 
+    private fun isDefaultNtfyHost(url: String): Boolean = runCatching {
+        val h = java.net.URI(url).host?.lowercase() ?: return@runCatching false
+        h == "ntfy.sh" || h.endsWith(".ntfy.sh")
+    }.getOrDefault(false)
+
     fun topicForTag(destTag: String): String = "sada_v4_${destTag.uppercase()}"
 
     private fun updateConnectionState() {
@@ -146,7 +151,7 @@ object OnlineBlindRelay {
             return
         }
         connectAllNostrRelays()
-        if (!baseUrl.contains("ntfy.sh")) connectNtfyWebSocket()
+        if (!isDefaultNtfyHost(baseUrl)) connectNtfyWebSocket()
     }
 
     fun onNetworkAvailable() {
@@ -207,7 +212,7 @@ object OnlineBlindRelay {
             }
         }
         if (!ntfyConnected && ntfyWs == null) {
-            if (!baseUrl.contains("ntfy.sh")) connectNtfyWebSocket()
+            if (!isDefaultNtfyHost(baseUrl)) connectNtfyWebSocket()
         }
     }
 
@@ -463,7 +468,7 @@ object OnlineBlindRelay {
             return
         }
         val topic = topicForTag(destTag)
-        val hasCustomNtfy = !baseUrl.contains("ntfy.sh")
+        val hasCustomNtfy = !isDefaultNtfyHost(baseUrl)
 
         // 1) البث اللامركزي الفوري عبر جميع مرحّلات Nostr المتصلة
         if (nostrSockets.isNotEmpty()) {

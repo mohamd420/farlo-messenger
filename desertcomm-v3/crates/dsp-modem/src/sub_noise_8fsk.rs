@@ -46,7 +46,7 @@ pub fn decode_8fsk_frame(frame: &[u8], expected_byte_len: usize) -> Option<Vec<u
     data_syms.extend_from_slice(&frame[7..7 + DATA_SYMBOLS_PER_HALF]);
     data_syms.extend_from_slice(&frame[14 + DATA_SYMBOLS_PER_HALF..14 + DATA_SYMBOLS_PER_HALF * 2]);
 
-    let mut out = Vec::with_capacity(expected_byte_len);
+    let mut out = Vec::with_capacity(expected_byte_len.min(21));
     let mut bit_buf: u32 = 0;
     let mut bit_count: u8 = 0;
 

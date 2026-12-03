@@ -891,13 +891,15 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_grpRatchetEncrypt
     let Ok(pt) = env.convert_byte_array(&plaintext) else { return std::ptr::null_mut(); };
 
     let mut chain = if !state_bytes.is_null() {
-        env.convert_byte_array(&state_bytes)
-            .ok()
-            .map(zeroize::Zeroizing::new)
-            .filter(|v| !v.is_empty())
-            .and_then(|v| blind_crypto::group_ratchet::GroupSenderChain::import_state(&v))
-            .filter(|c| c.epoch == epoch as u32)
-            .unwrap_or_else(|| blind_crypto::group_ratchet::generate_random_sender_chain(epoch as u32))
+        let Ok(raw_st) = env.convert_byte_array(&state_bytes) else { return std::ptr::null_mut(); };
+        let st_z = zeroize::Zeroizing::new(raw_st);
+        if st_z.is_empty() {
+            blind_crypto::group_ratchet::generate_random_sender_chain(epoch as u32)
+        } else {
+            let Some(c) = blind_crypto::group_ratchet::GroupSenderChain::import_state(&st_z) else { return std::ptr::null_mut(); };
+            if c.epoch != epoch as u32 { return std::ptr::null_mut(); }
+            c
+        }
     } else {
         blind_crypto::group_ratchet::generate_random_sender_chain(epoch as u32)
     };

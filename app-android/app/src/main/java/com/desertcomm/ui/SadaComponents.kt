@@ -255,7 +255,7 @@ fun RelayConstellationDialog(
                     IconButton(
                         onClick = {
                             val cleaned = newRelayUrl.trim()
-                            if (cleaned.startsWith("wss://") || cleaned.startsWith("ws://")) {
+                            if (cleaned.startsWith("wss://")) {
                                 onAddRelay(cleaned)
                                 newRelayUrl = ""
                             }

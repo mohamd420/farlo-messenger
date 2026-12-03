@@ -1,6 +1,7 @@
--dontobfuscate
 -keep class kotlin.** { *; }
--keep class com.desertcomm.** { *; }
+-keep class com.desertcomm.core.NativeBridge* { *; }
+-keep class com.desertcomm.p2p.SadaCallManager* { *; }
+-keep class com.desertcomm.p2p.EmbeddedTorManager* { *; }
 -keep class com.journeyapps.barcodescanner.** { *; }
 -dontwarn okhttp3.**
 -dontwarn okio.**
