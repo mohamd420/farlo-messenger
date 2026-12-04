@@ -20,7 +20,7 @@
 </p>
 
 ### Off-Grid Live Demo (Wi-Fi & Mobile Data OFF)
-<!-- PASTE_DEMO_VIDEO_URL_HERE -->
+https://github.com/user-attachments/assets/c9f8c3dc-c301-47b5-a989-61e7226579ae
 
 ### Screenshots
 <p align="center">
