@@ -4,6 +4,33 @@
 [![Latest Release](https://img.shields.io/github/v/release/mohamd420/farlo-messenger)](https://github.com/mohamd420/farlo-messenger/releases/latest)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
+
+<!-- FARLO-HERO-START -->
+<p align="center">
+  <a href="https://github.com/mohamd420/farlo-messenger/releases/latest">
+    <img src="https://img.shields.io/badge/Download-Latest%20APK-10B981?style=for-the-badge&logo=android&logoColor=white" alt="Download Latest APK" />
+  </a>
+  <a href="https://github.com/ImranR98/Obtainium">
+    <img src="https://img.shields.io/badge/Auto--Update-Obtainium-0EA5E9?style=for-the-badge&logo=github&logoColor=white" alt="Install via Obtainium" />
+  </a>
+</p>
+
+<p align="center">
+  <sub>Tip: For automatic updates without a store, paste <code>https://github.com/mohamd420/farlo-messenger</code> into <b>Obtainium</b>.</sub>
+</p>
+
+### Off-Grid Live Demo (Wi-Fi & Mobile Data OFF)
+<!-- PASTE_DEMO_VIDEO_URL_HERE -->
+
+### Screenshots
+<p align="center">
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.jpg" width="210" alt="Farlo Messenger screenshot" />
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2.jpg" width="210" alt="Farlo Messenger screenshot" />
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/3.jpg" width="210" alt="Farlo Messenger screenshot" />
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/4.jpg" width="210" alt="Farlo Messenger screenshot" />
+</p>
+<!-- FARLO-HERO-END -->
+
 **Farlo** is a 100% open-source (`GPL-3.0`), self-contained Android + Rust end-to-end encrypted messenger designed to work both **globally over Nostr relays (with optional fail-closed Embedded Tor)** and **completely off-grid via Bluetooth LE (L2CAP) + Wi-Fi Direct + Blind-Hop DTN** — with zero central servers and zero Google Play Services dependencies.
 
 ## Key Security & Architecture Highlights (v5.2.8)
