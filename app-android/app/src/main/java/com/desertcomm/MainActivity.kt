@@ -371,6 +371,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        SadaCallManager.closeLivePttChannel()
         VoiceNoteManager.stopPlayback()
         com.desertcomm.core.EncryptedMediaTransfer.wipeVolatileMediaCache(this)
         runCatching { ChatRepository.flushDedupNow(applicationContext) }

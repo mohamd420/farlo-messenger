@@ -364,7 +364,6 @@ object SadaCallManager {
                 pendingOfferSdp = sdp
                 remoteDescSet = false
                 pendingRemoteIce.clear()
-                if (cid.startsWith("ptt_")) return
                 _state.value = CallUiState(CallPhase.INCOMING, cid, senderId, senderName)
                 startRingTone(isIncoming = true)
                 showIncomingCallNotification(appCtx, senderName)
@@ -436,7 +435,7 @@ object SadaCallManager {
         cancelCallNotification(appCtx)
         _state.value = st.copy(phase = CallPhase.ACTIVE, durationSec = 0)
         cancelConnectWatchdog()
-        if (!cid.startsWith("ptt_")) {
+        run {
             val wd = Runnable {
                 val cur = _state.value
                 val ice = peerConnection?.iceConnectionState()
