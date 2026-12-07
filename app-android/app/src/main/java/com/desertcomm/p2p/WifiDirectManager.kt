@@ -31,7 +31,7 @@ object WifiDirectManager {
     private var manager: WifiP2pManager? = null
     private var channel: WifiP2pManager.Channel? = null
     private var receiver: BroadcastReceiver? = null
-    private val ioExecutor = Executors.newCachedThreadPool()
+    private val ioExecutor = java.util.concurrent.ThreadPoolExecutor(1, 4, 30L, java.util.concurrent.TimeUnit.SECONDS, java.util.concurrent.ArrayBlockingQueue(32), java.util.concurrent.ThreadPoolExecutor.DiscardPolicy())
     private val writeExecutor = Executors.newSingleThreadExecutor()
 
     private var serverSocket: ServerSocket? = null
@@ -133,7 +133,7 @@ object WifiDirectManager {
             ioExecutor.execute {
                 try {
                     Thread.sleep(400)
-                    val sock = Socket(host, PORT)
+                    val sock = Socket().apply { connect(java.net.InetSocketAddress(host, PORT), 10_000); soTimeout = 30_000 }
                     attachSocket(sock)
                 } catch (e: Exception) {
                     Log.e(TAG, "WFD client error: ${e.message}")

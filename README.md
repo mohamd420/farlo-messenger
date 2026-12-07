@@ -1,4 +1,4 @@
-# Farlo Messenger (v5.2.8)
+# Farlo Messenger (v6.0.0)
 
 [![Farlo CI](https://github.com/mohamd420/farlo-messenger/actions/workflows/ci.yml/badge.svg)](https://github.com/mohamd420/farlo-messenger/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/mohamd420/farlo-messenger)](https://github.com/mohamd420/farlo-messenger/releases/latest)
@@ -33,13 +33,13 @@ https://github.com/user-attachments/assets/c9f8c3dc-c301-47b5-a989-61e7226579ae
 
 **Farlo** is a 100% open-source (`GPL-3.0`), self-contained Android + Rust end-to-end encrypted messenger designed to work both **globally over Nostr relays (with optional fail-closed Embedded Tor)** and **completely off-grid via Bluetooth LE (L2CAP) + Wi-Fi Direct + Blind-Hop DTN** — with zero central servers and zero Google Play Services dependencies.
 
-## Key Security & Architecture Highlights (v5.2.8)
+## Key Security & Architecture Highlights (v6.0.0)
 - **100% Open-Source Rust Cryptography (`libdesertcomm_v3.so`)**: Built and stripped (`strip = true`, `lto = "thin"`) directly from `desertcomm-v3` with `OsRng`, `zeroize::Zeroizing`, and `was_contributory()` checks across all X25519 Diffie-Hellman steps.
 - **128-Bit Key-Bound Identities & Safety Numbers**: `DC-{32hex}` IDs cryptographically derived from `BLAKE3(Ed25519 || X25519)` with strict key pinning on QR scan/import and fingerprint-bound Safety Number verification.
-- **Hybrid Post-Quantum 1-to-1 E2EE (`PQR2:`)**: `ML-KEM-768 + X25519` atomic verify-before-commit Double Ratchet with encrypted 36-byte headers, zero cleartext sender tags, and Keystore `AES-GCM` AAD persistence.
+- **Hybrid Post-Quantum 1-to-1 E2EE (`PQR2:`)**: `ML-KEM-768 + X25519` atomic verify-before-commit Double Ratchet with encrypted 40-byte headers, zero cleartext sender tags, and Keystore `AES-GCM` AAD persistence.
 - **Admin-Signed Group E2EE (`GRP2:`)**: `Ed25519`-signed group rosters bound to `keyHashB64` and monotonic `epoch` (`1..1,000,000`), independent per-sender `BLAKE3` ratchet chains, manual **Epoch Key Rotation**, and **Leave Group** support.
 - **Zero-Leak Embedded Tor & Calls**: Fail-closed Tor transport (`applyTorNoLeakSocks`) eliminating OkHttp local DNS leaks with `.onion` support, native `k256` Schnorr Nostr signing/verification, anti-DNS-rebinding `safeDns`, optional **TURN Relay-Only** encrypted custom TURN configuration, and SSRF-hardened `sada-server/docker-compose.yml`.
-- **Off-Grid BLE L2CAP + Wi-Fi Direct + Blind-Hop DTN**: 160-byte `Ed25519`-signed BLE handshakes with replay filtering and per-session ephemeral keys, saved-peer gating, and 24h blind store-and-forward preserved until signed `ACK`.
+- **Off-Grid BLE L2CAP + Wi-Fi Direct + Blind-Hop DTN**: 168-byte `Ed25519`-signed BLE handshakes with replay filtering and per-session ephemeral keys, saved-peer gating, and 24h blind store-and-forward preserved until signed `ACK`.
 - **Local Storage & Privacy**: Keystore AAD-wrapped PBKDF2 App Lock PIN with monotonic `elapsedRealtime()` + `BOOT_COUNT` lockout, private lock-screen notifications, `FLAG_SECURE`, in-memory decryption/playback for images (`HDIMG`) and voice notes (`VOICE`/`PTT`/`HDVOICE`), and full Arabic / English bilingual UI.
 
 ## Documentation

@@ -29,7 +29,7 @@ object EncryptedMediaTransfer {
                 it.isLoopbackAddress || it.isSiteLocalAddress || it.isLinkLocalAddress ||
                 it.isAnyLocalAddress || it.isMulticastAddress ||
                 (it.address.size == 4 && (it.address[0].toInt() and 0xFF) == 100 && (it.address[1].toInt() and 0xC0) == 64) ||
-                (it.address.size == 16 && ((it.address[0].toInt() and 0xFE) == 0xFC))
+                (it.address.size == 4 && (it.address[0].toInt() and 0xFF) == 0) || (it.address.size == 4 && (it.address[0].toInt() and 0xFF) == 192 && (it.address[1].toInt() and 0xFF) == 0 && (it.address[2].toInt() and 0xFF) == 0) || (it.address.size == 16 && (((it.address[0].toInt() and 0xFE) == 0xFC) || ((it.address[0].toInt() and 0xFF) == 0x00 && (it.address[1].toInt() and 0xFF) == 0x64 && (it.address[2].toInt() and 0xFF) == 0xFF && (it.address[3].toInt() and 0xFF) == 0x9B)))
             }) {
                 throw java.net.UnknownHostException("Blocked non-public IP for $hostname")
             }
@@ -126,22 +126,8 @@ object EncryptedMediaTransfer {
             }
         }
 
-    private fun uploadToCatbox(client: OkHttpClient, enc: ByteArray, onP: (Float) -> Unit): String {
-        val body = MultipartBody.Builder().setType(MultipartBody.FORM)
-            .addFormDataPart("reqtype", "fileupload")
-            .addFormDataPart("fileToUpload", "enc_${UUID.randomUUID().toString().take(8)}.bin", progressBody(enc, onP))
-            .build()
-        val req = Request.Builder().url("https://catbox.moe/user/api.php").header("User-Agent", "Mozilla/5.0").post(body).build()
-        return client.newCall(req).execute().use { resp ->
-            if (!resp.request.url.isHttps) error("Insecure redirect blocked"); if (!resp.isSuccessful) error("catbox HTTP ${resp.code}")
-            val url = resp.body?.string()?.trim().orEmpty()
-            if (!url.startsWith("http")) error("invalid catbox url")
-            url
-        }
-    }
-
     private fun uploadToFilebin(client: OkHttpClient, enc: ByteArray, onP: (Float) -> Unit): String {
-        val bin = "sada${UUID.randomUUID().toString().replace("-", "").take(10)}"
+        val bin = "b${UUID.randomUUID().toString().replace("-", "").take(12)}"
         val fname = "enc_${UUID.randomUUID().toString().take(6)}.bin"
         val url = "https://filebin.net/$bin/$fname"
         val req = Request.Builder().url(url).header("User-Agent", "Mozilla/5.0").post(progressBody(enc, onP)).build()
@@ -167,7 +153,7 @@ object EncryptedMediaTransfer {
 
     private fun uploadToNtfy(context: Context, client: OkHttpClient, enc: ByteArray, onP: (Float) -> Unit): String {
         val baseUrl = HardwareKeystore.getRelayServerUrl(context).trimEnd('/')
-        val topic = "sada_blob_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val topic = "b${UUID.randomUUID().toString().replace("-", "").take(20)}"
         val req = Request.Builder().url("$baseUrl/$topic").put(progressBody(enc, onP))
             .header("Filename", "enc_${UUID.randomUUID().toString().take(8)}.bin").build()
         val json = client.newCall(req).execute().use { resp ->
@@ -189,8 +175,7 @@ object EncryptedMediaTransfer {
             uploadToNtfy(context, client, encrypted, onProgress)
         } else {
             runCatching { uploadToTmpFiles(client, encrypted, onProgress) }
-                .recoverCatching { uploadToCatbox(client, encrypted, onProgress) }
-                .recoverCatching { uploadToFilebin(client, encrypted, onProgress) }
+                    .recoverCatching { uploadToFilebin(client, encrypted, onProgress) }
                 .getOrThrow()
         }
 
@@ -206,7 +191,6 @@ object EncryptedMediaTransfer {
     }.getOrNull()
 
     fun downloadAndDecryptToFile(context: Context, uid: String, downloadUrl: String, keyB64: String, fileName: String, maxBytes: Long = 25L * 1024L * 1024L, writePlainToDisk: Boolean = true, onProgress: (Float) -> Unit): Result<File> = runCatching {
-        val dir = File(context.filesDir, "sada_media").apply { mkdirs(); runCatching { File(this, ".nomedia").createNewFile() } }
         val vaultFile = encryptedVaultFile(context, keyB64)
         if (!writePlainToDisk && vaultFile.exists() && vaultFile.length() > 0) {
             onProgress(1.0f)
@@ -219,7 +203,7 @@ object EncryptedMediaTransfer {
         }
         if (vaultFile.exists() && vaultFile.length() > 0) {
             val k = Base64.decode(keyB64, Base64.NO_WRAP)
-            val dec = NativeBridgeV3.openDtnBody(k, vaultFile.readBytes())
+            val dec = try { NativeBridgeV3.openDtnBody(k, vaultFile.readBytes()) } finally { k.fill(0) }
             if (dec != null) {
                 if (writePlainToDisk) { outFile.writeBytes(dec); onProgress(1.0f); return@runCatching outFile }
                 onProgress(1.0f); return@runCatching vaultFile

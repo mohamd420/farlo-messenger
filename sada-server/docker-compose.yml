@@ -2,6 +2,9 @@ services:
   sada-ntfy:
     image: binwiederhier/ntfy:v2.11.0
     restart: unless-stopped
+    read_only: true
+    tmpfs: ["/tmp"]
+    security_opt: ["no-new-privileges:true"]
     command: serve
     environment:
       - NTFY_BASE_URL=https://relay.YOUR-DOMAIN.com
@@ -11,16 +14,23 @@ services:
       - NTFY_ATTACHMENT_FILE_SIZE_LIMIT=25M
       - NTFY_ATTACHMENT_EXPIRY_DURATION=48h
       - NTFY_VISITOR_REQUEST_LIMIT_BURST=60
+      - NTFY_BEHIND_PROXY=true
     ports: ["127.0.0.1:8080:80"]
     volumes: ["./ntfy-cache:/var/cache/ntfy"]
   sada-nostr:
     image: scsibug/nostr-rs-relay:0.9.0
     restart: unless-stopped
+    read_only: true
+    tmpfs: ["/tmp"]
+    security_opt: ["no-new-privileges:true"]
     ports: ["127.0.0.1:7777:8080"]
     volumes: ["./nostr-data:/usr/src/app/db"]
   sada-turn:
     image: coturn/coturn:4.6.2
     restart: unless-stopped
+    read_only: true
+    tmpfs: ["/tmp"]
+    security_opt: ["no-new-privileges:true"]
     network_mode: host
     volumes: ["./certs:/etc/coturn/certs:ro"]
     command:
@@ -40,6 +50,11 @@ services:
       - "--denied-peer-ip=0.0.0.0-0.255.255.255"
       - "--denied-peer-ip=100.64.0.0-100.127.255.255"
       - "--denied-peer-ip=::ffff:0.0.0.0-::ffff:255.255.255.255"
+      - "--denied-peer-ip=64:ff9b::-64:ff9b::ffff:ffff"
+      - "--min-port=49152"
+      - "--max-port=65535"
+      - "--no-tlsv1"
+      - "--no-tlsv1_1"
       - "--no-cli"
       - "--cert=/etc/coturn/certs/fullchain.pem"
       - "--pkey=/etc/coturn/certs/privkey.pem"

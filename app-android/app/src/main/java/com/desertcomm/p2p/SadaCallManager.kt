@@ -325,7 +325,7 @@ object SadaCallManager {
                         pc.setLocalDescription(object : SdpObserver {
                             override fun onSetSuccess() {
                                 val nowSec = System.currentTimeMillis() / 1000L
-                                mainHandler.postDelayed({ callExecutor.execute { val fullSdp = peerConnection?.localDescription?.description ?: desc.description; val ts = System.currentTimeMillis() / 1000L; ChatRepository.sendMessage(appCtx, peerId, "WEBRTC_OFFER|$cid|$ts|${gzipB64(fullSdp)}", sendMode); mainHandler.post { _state.value = _state.value.copy(statusText = "تم إرسال الدعوة (${fullSdp.length}B)") } } }, 500L)
+                                mainHandler.postDelayed({ callExecutor.execute { if (_state.value.callId != cid || _state.value.phase == CallPhase.IDLE) return@execute; val fullSdp = peerConnection?.localDescription?.description ?: desc.description; val ts = System.currentTimeMillis() / 1000L; ChatRepository.sendMessage(appCtx, peerId, "WEBRTC_OFFER|$cid|$ts|${gzipB64(fullSdp)}", sendMode); mainHandler.post { _state.value = _state.value.copy(statusText = "تم إرسال الدعوة (${fullSdp.length}B)") } } }, 500L)
                             }
                             override fun onCreateSuccess(p0: SessionDescription?) {}
                             override fun onCreateFailure(p0: String?) {}
@@ -397,6 +397,7 @@ object SadaCallManager {
                 if (_state.value.callId != cid || !_state.value.peerId.equals(senderId, ignoreCase = true)) return
                 val sdpMid = p[2]
                 val idx = p[3].toIntOrNull() ?: 0
+                if (p[4].length > 2048) return
                 val candSdp = runCatching { String(Base64.decode(p[4], Base64.NO_WRAP), Charsets.UTF_8) }.getOrNull() ?: return
                 val ice = IceCandidate(sdpMid, idx, candSdp)
                 callExecutor.execute {
@@ -423,6 +424,7 @@ object SadaCallManager {
         val offerSdp = pendingOfferSdp ?: return
         if (st.phase != CallPhase.INCOMING) return
         val appCtx = context.applicationContext
+        if (com.desertcomm.security.HardwareKeystore.isTorProxyEnabled(appCtx)) { stopRingTone(); cancelCallNotification(appCtx); cleanupCall(appCtx); return }
         val cid = st.callId
         stopRingTone()
         cancelCallNotification(appCtx)
@@ -448,7 +450,7 @@ object SadaCallManager {
                                 pc.setLocalDescription(object : SdpObserver {
                                     override fun onSetSuccess() {
                                         val nowSec = System.currentTimeMillis() / 1000L
-                                        mainHandler.postDelayed({ callExecutor.execute { val fullSdp = peerConnection?.localDescription?.description ?: desc.description; val ts = System.currentTimeMillis() / 1000L; ChatRepository.sendMessage(appCtx, st.peerId, "WEBRTC_ANSWER|$cid|$ts|${gzipB64(fullSdp)}", sendMode); mainHandler.post { _state.value = _state.value.copy(statusText = "تم إرسال الرد (${fullSdp.length}B)") } } }, 500L)
+                                        mainHandler.postDelayed({ callExecutor.execute { if (_state.value.callId != cid || _state.value.phase == CallPhase.IDLE) return@execute; val fullSdp = peerConnection?.localDescription?.description ?: desc.description; val ts = System.currentTimeMillis() / 1000L; ChatRepository.sendMessage(appCtx, st.peerId, "WEBRTC_ANSWER|$cid|$ts|${gzipB64(fullSdp)}", sendMode); mainHandler.post { _state.value = _state.value.copy(statusText = "تم إرسال الرد (${fullSdp.length}B)") } } }, 500L)
                                     }
                                     override fun onCreateSuccess(p0: SessionDescription?) {}
                                     override fun onCreateFailure(p0: String?) {}

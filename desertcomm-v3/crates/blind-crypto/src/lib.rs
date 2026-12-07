@@ -93,8 +93,8 @@ const NOISE_IK_PARAMS: &str = "Noise_IK_25519_ChaChaPoly_BLAKE2s";
 const NOISE_XX_PARAMS: &str = "Noise_XX_25519_ChaChaPoly_BLAKE2s";
 
 pub struct NoiseChannel {
-    pub state: snow::HandshakeState,
-    pub trust: TrustState,
+    state: snow::HandshakeState,
+    trust: TrustState,
 }
 
 impl NoiseChannel {
@@ -104,13 +104,13 @@ impl NoiseChannel {
             .local_private_key(local_priv)
             .remote_public_key(remote_pub)
             .build_initiator()?;
-        Ok(Self { state, trust: TrustState::Verified })
+        Ok(Self { state, trust: TrustState::UnverifiedAirLink })
     }
 
     pub fn new_ik_responder(local_priv: &[u8; 32]) -> Result<Self, CryptoError> {
         let builder = snow::Builder::new(NOISE_IK_PARAMS.parse()?);
         let state = builder.local_private_key(local_priv).build_responder()?;
-        Ok(Self { state, trust: TrustState::Verified })
+        Ok(Self { state, trust: TrustState::UnverifiedAirLink })
     }
 
     pub fn new_xx_initiator(local_priv: &[u8; 32]) -> Result<Self, CryptoError> {
@@ -125,9 +125,8 @@ impl NoiseChannel {
         Ok(Self { state, trust: TrustState::UnverifiedAirLink })
     }
 
-    pub fn verify_out_of_band(&mut self) {
-        self.trust = TrustState::Verified;
-    }
+    pub fn trust_state(&self) -> TrustState { self.trust }
+    pub fn verify_out_of_band(&mut self, confirmed_words: &[String; 8]) -> Result<bool, CryptoError> { let expected = self.sas_words()?; if expected == *confirmed_words { self.trust = TrustState::Verified; Ok(true) } else { Ok(false) } }
 
     pub fn sas_words(&self) -> Result<[String; 8], CryptoError> {
         let h = self.state.get_handshake_hash();
@@ -157,7 +156,8 @@ impl SpatioTemporalCrv {
         hour_counter: u64,
         total_rf_channels: u16,
     ) -> Result<Self, CryptoError> {
-        if diceware_passphrase.split_whitespace().count() < 8 {
+        let unique_words: std::collections::HashSet<&str> = diceware_passphrase.split_whitespace().collect();
+        if unique_words.len() < 8 || diceware_passphrase.trim().len() < 32 {
             return Err(CryptoError::InsufficientCrvEntropy);
         }
 
@@ -170,6 +170,7 @@ impl SpatioTemporalCrv {
         input.extend_from_slice(&hour_counter.to_le_bytes());
 
         let key = blake3::derive_key("desert-crv-v3.1", &input);
+        zeroize::Zeroize::zeroize(&mut input);
         let ch_raw = u16::from_le_bytes([key[0], key[1]]);
         let channel_index = ch_raw % total_rf_channels.max(1);
         let wake_second = key[2] % 60;
@@ -232,7 +233,7 @@ mod tests {
         bob.state.read_message(&buf1[..n3], &mut out).unwrap();
 
         assert_eq!(alice.sas_words().unwrap(), bob.sas_words().unwrap());
-        alice.verify_out_of_band();
+        let sas = alice.sas_words().unwrap(); assert!(alice.verify_out_of_band(&sas).unwrap());
         assert_eq!(alice.trust, TrustState::Verified);
     }
 

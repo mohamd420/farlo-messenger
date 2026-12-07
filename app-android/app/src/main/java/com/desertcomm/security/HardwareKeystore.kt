@@ -57,9 +57,8 @@ object HardwareKeystore {
 
         if (encB64 != null && ivB64 != null) {
             return runCatching {
-                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-                cipher.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, Base64.decode(ivB64, Base64.NO_WRAP)))
-                cipher.doFinal(Base64.decode(encB64, Base64.NO_WRAP))
+                val iv = Base64.decode(ivB64, Base64.NO_WRAP); val enc = Base64.decode(encB64, Base64.NO_WRAP)
+                runCatching { val c = Cipher.getInstance("AES/GCM/NoPadding"); c.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, iv)); c.updateAAD("farlo_dtn_key_v6".toByteArray(Charsets.UTF_8)); c.doFinal(enc) }.getOrElse { val c2 = Cipher.getInstance("AES/GCM/NoPadding"); c2.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, iv)); val leg = c2.doFinal(enc); if (leg.size != 32) error("Invalid legacy DTN key"); val re = Cipher.getInstance("AES/GCM/NoPadding"); re.init(Cipher.ENCRYPT_MODE, hwKey); re.updateAAD("farlo_dtn_key_v6".toByteArray(Charsets.UTF_8)); val rw = re.doFinal(leg); prefs.edit().putString(KEY_WRAPPED_DTN, Base64.encodeToString(rw, Base64.NO_WRAP)).putString(KEY_WRAPPED_IV, Base64.encodeToString(re.iv, Base64.NO_WRAP)).commit(); leg }
             }.getOrElse { err ->
                 throw IllegalStateException("Keystore DTN key decrypt failed; refusing to overwrite existing key", err)
             }
@@ -68,11 +67,12 @@ object HardwareKeystore {
         val rawKey = ByteArray(32).also { SecureRandom().nextBytes(it) }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, hwKey)
+        cipher.updateAAD("farlo_dtn_key_v6".toByteArray(Charsets.UTF_8))
         val wrapped = cipher.doFinal(rawKey)
         prefs.edit()
             .putString(KEY_WRAPPED_DTN, Base64.encodeToString(wrapped, Base64.NO_WRAP))
             .putString(KEY_WRAPPED_IV, Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
-            .apply()
+            .commit()
         return rawKey
     }
 
@@ -136,10 +136,10 @@ object HardwareKeystore {
             }
         }
         runCatching {
-            java.io.DataOutputStream(java.io.BufferedOutputStream(java.io.FileOutputStream(tmp))).use { dos ->
-                dos.writeInt(capped.size)
-                for (b in capped) { dos.writeInt(b.size); dos.write(b) }
-            }
+            val baos = java.io.ByteArrayOutputStream()
+            java.io.DataOutputStream(baos).use { dos -> dos.writeInt(capped.size); for (b in capped) { dos.writeInt(b.size); dos.write(b) } }
+            val enc = encryptKeystoreAad(baos.toByteArray(), "farlo_dtn_queue_v6") ?: return@runCatching
+            tmp.writeText(enc, Charsets.UTF_8)
             if (!tmp.renameTo(file)) { tmp.copyTo(file, overwrite = true); tmp.delete() }
         }
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -200,7 +200,10 @@ object HardwareKeystore {
         val file = java.io.File(context.filesDir, "farlo_dtn_queue.bin")
         if (file.exists()) {
             return runCatching {
-                java.io.DataInputStream(java.io.BufferedInputStream(java.io.FileInputStream(file))).use { dis ->
+                val rawFile = file.readBytes()
+                val isEnc = rawFile.size > 4 && rawFile[0] == 'e'.code.toByte() && rawFile[1] == 'n'.code.toByte() && rawFile[2] == 'c'.code.toByte() && rawFile[3] == ':'.code.toByte()
+                val plainBytes = if (isEnc) (decryptKeystoreAad(String(rawFile, Charsets.UTF_8), "farlo_dtn_queue_v6") ?: return@runCatching emptyList()) else rawFile
+                val parsed = java.io.DataInputStream(java.io.ByteArrayInputStream(plainBytes)).use { dis ->
                     val count = dis.readInt().coerceIn(0, 2048)
                     val out = ArrayList<ByteArray>(count)
                     var total = 0
@@ -211,6 +214,8 @@ object HardwareKeystore {
                     }
                     out
                 }
+                if (!isEnc && parsed.isNotEmpty()) persistDtnBundles(context, parsed)
+                parsed
             }.getOrDefault(emptyList())
         }
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -226,6 +231,7 @@ object HardwareKeystore {
             val hwKey = getOrCreateHardwareKey()
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, hwKey)
+            cipher.updateAAD("farlo_chat_history_v6".toByteArray(Charsets.UTF_8))
             val ct = cipher.doFinal(serialized.toByteArray(Charsets.UTF_8))
             val out = ByteArray(1 + cipher.iv.size + ct.size)
             out[0] = cipher.iv.size.toByte()
@@ -248,8 +254,7 @@ object HardwareKeystore {
         val ct = raw.copyOfRange(1 + ivLen, raw.size)
         val hwKey = getOrCreateHardwareKey()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, iv))
-        String(cipher.doFinal(ct), Charsets.UTF_8)
+        runCatching { cipher.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, iv)); cipher.updateAAD("farlo_chat_history_v6".toByteArray(Charsets.UTF_8)); String(cipher.doFinal(ct), Charsets.UTF_8) }.getOrElse { val c2 = Cipher.getInstance("AES/GCM/NoPadding"); c2.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, iv)); val leg = String(c2.doFinal(ct), Charsets.UTF_8); if (!leg.trimStart().startsWith("{") && !leg.trimStart().startsWith("[")) error("Invalid history JSON"); saveEncryptedHistory(context, leg); leg }
     }.getOrNull()
 
     fun getOrCreateStaticKeypair(context: Context, keygen: () -> Pair<ByteArray, ByteArray>): Pair<ByteArray, ByteArray> {
@@ -261,9 +266,8 @@ object HardwareKeystore {
 
         if (encPrivB64 != null && ivB64 != null && pubB64 != null) {
             return runCatching {
-                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-                cipher.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, Base64.decode(ivB64, Base64.NO_WRAP)))
-                val priv = cipher.doFinal(Base64.decode(encPrivB64, Base64.NO_WRAP))
+                val iv = Base64.decode(ivB64, Base64.NO_WRAP); val enc = Base64.decode(encPrivB64, Base64.NO_WRAP)
+                val priv = runCatching { val c = Cipher.getInstance("AES/GCM/NoPadding"); c.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, iv)); c.updateAAD("farlo_static_priv_v6".toByteArray(Charsets.UTF_8)); c.doFinal(enc) }.getOrElse { val c2 = Cipher.getInstance("AES/GCM/NoPadding"); c2.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, iv)); val leg = c2.doFinal(enc); if (leg.size != 32) error("Invalid legacy static key"); val re = Cipher.getInstance("AES/GCM/NoPadding"); re.init(Cipher.ENCRYPT_MODE, hwKey); re.updateAAD("farlo_static_priv_v6".toByteArray(Charsets.UTF_8)); val rw = re.doFinal(leg); prefs.edit().putString("wrapped_static_priv", Base64.encodeToString(rw, Base64.NO_WRAP)).putString("wrapped_static_iv", Base64.encodeToString(re.iv, Base64.NO_WRAP)).commit(); leg }
                 val pub = Base64.decode(pubB64, Base64.NO_WRAP)
                 priv to pub
             }.getOrElse { err ->
@@ -274,29 +278,19 @@ object HardwareKeystore {
         val (priv, pub) = keygen()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, hwKey)
+        cipher.updateAAD("farlo_static_priv_v6".toByteArray(Charsets.UTF_8))
         val wrapped = cipher.doFinal(priv)
         prefs.edit()
             .putString("wrapped_static_priv", Base64.encodeToString(wrapped, Base64.NO_WRAP))
             .putString("wrapped_static_iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
             .putString("static_pub_b64", Base64.encodeToString(pub, Base64.NO_WRAP))
-            .apply()
+            .commit()
         return priv to pub
     }
 
     fun deriveIdFromPubKey(pubKey: ByteArray): String {
         val hash = MessageDigest.getInstance("SHA-256").digest(pubKey)
         return "DC-" + hash.take(4).joinToString("") { "%02X".format(it) }
-    }
-
-    @Synchronized
-    fun savePeerPublicKey(context: Context, peerId: String, pubKey: ByteArray): Boolean {
-        if (pubKey.size != 32) return false
-        val normId = peerId.trim().uppercase()
-        if (normId.startsWith("DC-")) return false
-        val existing = getPeerPublicKey(context, normId)
-        if (existing != null) return existing.contentEquals(pubKey)
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return prefs.edit().putString("pub_$normId", Base64.encodeToString(pubKey, Base64.NO_WRAP)).commit()
     }
 
     @Synchronized
@@ -336,6 +330,63 @@ object HardwareKeystore {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putBoolean("ui_dark_mode", dark).apply()
     }
 
+    fun isReadReceiptsEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean("privacy_read_receipts", true)
+
+    fun setReadReceiptsEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putBoolean("privacy_read_receipts", enabled).apply()
+    }
+
+    fun isPresenceEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean("privacy_presence_enabled", true)
+
+    fun setPresenceEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putBoolean("privacy_presence_enabled", enabled).apply()
+    }
+
+    fun getMyBio(context: Context): String =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString("my_profile_bio", "") ?: ""
+
+    fun setMyBio(context: Context, bio: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putString("my_profile_bio", bio.trim().take(120)).apply()
+    }
+
+    fun getMyAvatarB64(context: Context): String =
+        context.getSharedPreferences("farlo_avatars", Context.MODE_PRIVATE).getString("SELF_AVATAR", "") ?: ""
+
+    fun setMyAvatarB64(context: Context, b64: String) {
+        context.getSharedPreferences("farlo_avatars", Context.MODE_PRIVATE).edit().putString("SELF_AVATAR", b64.take(32_000)).apply()
+    }
+
+    fun setPeerBio(context: Context, peerId: String, bio: String) {
+        val norm = peerId.trim().uppercase()
+        context.getSharedPreferences("farlo_peer_bios", Context.MODE_PRIVATE).edit().putString(norm, bio.trim().take(120)).apply()
+    }
+
+    fun getAllPeerBios(context: Context): Map<String, String> {
+        val all = context.getSharedPreferences("farlo_peer_bios", Context.MODE_PRIVATE).all
+        val res = mutableMapOf<String, String>()
+        all.forEach { (k, v) -> if (v is String && v.isNotBlank()) res[k.uppercase()] = v }
+        return res
+    }
+
+    fun setPeerAvatarB64(context: Context, peerId: String, b64: String) {
+        val norm = peerId.trim().uppercase()
+        if (b64.length > 32_000) return
+        context.getSharedPreferences("farlo_avatars", Context.MODE_PRIVATE).edit().putString("PEER_$norm", b64).apply()
+    }
+
+    fun getAllPeerAvatars(context: Context): Map<String, String> {
+        val all = context.getSharedPreferences("farlo_avatars", Context.MODE_PRIVATE).all
+        val res = mutableMapOf<String, String>()
+        all.forEach { (k, v) ->
+            if (k.startsWith("PEER_") && v is String && v.isNotBlank()) {
+                res[k.removePrefix("PEER_").uppercase()] = v
+            }
+        }
+        return res
+    }
+
     fun isMuted(context: Context): Boolean =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean("notif_muted", false)
 
@@ -368,7 +419,7 @@ object HardwareKeystore {
     fun getGroupKey(context: Context, groupId: String): ByteArray? {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val b64 = prefs.getString("grp_key_${groupId.trim().uppercase()}", null) ?: return null
-        val cleanId = groupId.trim().uppercase(); val raw = decryptKeystoreAad(b64, "grp_key|$cleanId")?.takeIf { it.size == 32 } ?: return null; if (!b64.startsWith("enc:")) { encryptKeystoreAad(raw, "grp_key|$cleanId")?.let { prefs.edit().putString("grp_key_$cleanId", it).apply() } }; return raw
+        val cleanId = groupId.trim().uppercase(); val raw = decryptKeystoreAad(b64, "grp_key|$cleanId")?.takeIf { it.size == 32 } ?: return null; return raw
     }
 
     fun getGroupEpoch(context: Context, groupId: String): Int {
@@ -401,7 +452,7 @@ object HardwareKeystore {
         val cleanId = groupId.trim().uppercase()
         val b64 = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString("grp_chain_${cleanId}_${epoch}_$senderTagHex", null) ?: return null
-        val raw = decryptKeystoreAad(b64, "grp_chain|$cleanId|$epoch|$senderTagHex") ?: return null; if (!b64.startsWith("enc:")) { encryptKeystoreAad(raw, "grp_chain|$cleanId|$epoch|$senderTagHex")?.let { context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putString("grp_chain_${cleanId}_${epoch}_$senderTagHex", it).apply() } }; return raw
+        val raw = decryptKeystoreAad(b64, "grp_chain|$cleanId|$epoch|$senderTagHex") ?: return null; return raw
     }
 
     fun removeGroup(context: Context, groupId: String): Map<String, String> {
@@ -453,9 +504,7 @@ object HardwareKeystore {
             if (ok && !stored.startsWith("enc:")) setAppLockPin(context, pin)
             return ok
         }
-        val legacy = MessageDigest.getInstance("SHA-256").digest("SADA-PIN:$pin".toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
-        if (MessageDigest.isEqual(decoded.toByteArray(Charsets.UTF_8), legacy.toByteArray(Charsets.UTF_8))) { setAppLockPin(context, pin); return true }
+        // Legacy unsalted SHA-256 PIN path removed in v6.0.0
         return false
     }
 
@@ -472,7 +521,7 @@ object HardwareKeystore {
         if (savedBoot != curBoot || nowElapsed < 0L) {
             val tries = prefs.getInt("pin_fail_count", 0)
             if (tries >= 5) {
-                val penalty = (1L shl ((tries - 5).coerceAtMost(5))) * 5_000L
+                val penalty = ((1L shl ((tries - 5).coerceAtMost(9))) * 5_000L).coerceAtMost(1_800_000L)
                 prefs.edit().putLong("pin_lock_until_elapsed", nowElapsed + penalty).putInt("pin_lock_boot_count", curBoot).apply()
                 return penalty
             }
@@ -484,7 +533,7 @@ object HardwareKeystore {
     fun recordPinFailure(context: Context): Long {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val tries = prefs.getInt("pin_fail_count", 0) + 1
-        val delayMs = if (tries >= 5) (1L shl ((tries - 5).coerceAtMost(5))) * 5_000L else 0L
+        val delayMs = if (tries >= 5) ((1L shl ((tries - 5).coerceAtMost(9))) * 5_000L).coerceAtMost(1_800_000L) else 0L
         val ed = prefs.edit().putInt("pin_fail_count", tries)
         if (delayMs > 0L) {
             ed.putLong("pin_lock_until_elapsed", android.os.SystemClock.elapsedRealtime() + delayMs)

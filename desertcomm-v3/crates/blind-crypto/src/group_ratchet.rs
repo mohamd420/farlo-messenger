@@ -98,6 +98,12 @@ fn build_aad(group_id: &str, epoch: u32, counter: u32, sender_tag: &[u8; 8]) -> 
     aad
 }
 
+pub fn derive_deterministic_sender_tag(group_key: &[u8; 32], epoch: u32, sender_ed_pub: &[u8; 32]) -> [u8; 8] {
+    let mut h = blake3::Hasher::new_derive_key("farlo-v6-group-sender-tag");
+    h.update(group_key); h.update(&epoch.to_be_bytes()); h.update(sender_ed_pub);
+    let out = h.finalize(); let mut t = [0u8; 8]; t.copy_from_slice(&out.as_bytes()[..8]); t
+}
+
 pub fn decrypt_packet_header(hdr_key: &[u8; 32], group_id: &str, packet: &[u8]) -> Option<(u32, u32, [u8; 8], [u8; 12])> {
     if packet.len() < GRP2_HEADER_LEN + 16 {
         return None;
@@ -119,7 +125,7 @@ pub fn decrypt_packet_header(hdr_key: &[u8; 32], group_id: &str, packet: &[u8]) 
 impl GroupSenderChain {
     pub fn encrypt(&mut self, hdr_key: &[u8; 32], group_id: &str, plaintext: &[u8]) -> Result<Vec<u8>, GroupRatchetError> {
         let counter = self.next_counter;
-        let mut mk = kdf_msg_key(&self.chain_key, counter);
+        let mk = kdf_msg_key(&self.chain_key, counter);
         let next_ck = kdf_next_ck(&self.chain_key);
         self.chain_key.zeroize();
         self.chain_key = next_ck;
@@ -139,11 +145,11 @@ impl GroupSenderChain {
         }
 
         let aad = build_aad(group_id, self.epoch, counter, &self.sender_tag);
-        let cipher = ChaCha20Poly1305::new((&mk).into());
+        let mk = zeroize::Zeroizing::new(mk);
+        let cipher = ChaCha20Poly1305::new((&*mk).into());
         let ct = cipher
             .encrypt(Nonce::from_slice(&nonce_bytes), Payload { msg: plaintext, aad: &aad })
             .map_err(|_| GroupRatchetError::CryptoFailed)?;
-        mk.zeroize();
 
         let mut out = Vec::with_capacity(GRP2_HEADER_LEN + ct.len());
         out.extend_from_slice(&self.epoch.to_be_bytes());
@@ -232,7 +238,7 @@ impl GroupSenderChain {
         }
     }
 
-    pub fn export_state(&self) -> Vec<u8> {
+    pub fn export_state(&self) -> zeroize::Zeroizing<Vec<u8>> {
         let mut out = Vec::with_capacity(4 + 4 + 8 + 32 + 2 + self.skipped.len() * 36);
         out.extend_from_slice(&self.epoch.to_be_bytes());
         out.extend_from_slice(&self.next_counter.to_be_bytes());
@@ -244,7 +250,7 @@ impl GroupSenderChain {
             out.extend_from_slice(&k.to_be_bytes());
             out.extend_from_slice(v);
         }
-        out
+        zeroize::Zeroizing::new(out)
     }
 
     pub fn import_state(data: &[u8]) -> Option<Self> {

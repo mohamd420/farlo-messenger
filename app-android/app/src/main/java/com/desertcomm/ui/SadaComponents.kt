@@ -391,13 +391,13 @@ fun EncryptedBackupDialog(
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = { onExport(password) },
-                        enabled = password.length >= 4,
+                        enabled = password.length >= 8,
                         modifier = Modifier.weight(1f)
                     ) { Text(SadaStrings.current().exportBtn) }
                     Surface(
-                        onClick = { if (password.length >= 4) onPickRestoreFile(password) },
+                        onClick = { if (password.length >= 8) onPickRestoreFile(password) },
                         shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.secondary.copy(alpha = if (password.length >= 4) 0.2f else 0.08f),
+                        color = MaterialTheme.colorScheme.secondary.copy(alpha = if (password.length >= 8) 0.2f else 0.08f),
                         modifier = Modifier.weight(1f).height(40.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {

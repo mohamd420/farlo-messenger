@@ -15,8 +15,14 @@ android {
         applicationId = "com.desertcomm"
         minSdk = 26
         targetSdk = 37
-        versionCode = 148
-        versionName = "5.2.8"
+        versionCode = 149
+        versionName = "6.0.0"
+    }
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+    defaultConfig {
         ndk { abiFilters += listOf("arm64-v8a") }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

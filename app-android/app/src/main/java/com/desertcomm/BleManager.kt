@@ -85,6 +85,7 @@ object BleManager {
         return "FARLO-$beaconToken"
     }
     private var isAdvertising = false
+    private val beaconRotateRunnable: Runnable = object : Runnable { override fun run() { if (isAdvertising && localPsm > 0 && bluetoothAdapter?.isEnabled == true) { runCatching { bleAdvertiser?.stopAdvertising(advertiseCallback) }; isAdvertising = false; val payload = "${currentBeaconId()}|$localPsm".toByteArray(Charsets.UTF_8); val st = AdvertiseSettings.Builder().setAdvertiseMode(if (highPowerMode) AdvertiseSettings.ADVERTISE_MODE_BALANCED else AdvertiseSettings.ADVERTISE_MODE_LOW_POWER).setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH).setConnectable(true).build(); val dt = AdvertiseData.Builder().setIncludeDeviceName(false).addServiceUuid(ParcelUuid(SERVICE_UUID)).addServiceData(ParcelUuid(SERVICE_UUID), payload).build(); bleAdvertiser?.let { it.startAdvertising(st, dt, advertiseCallback); isAdvertising = true } }; mainHandler.postDelayed(this, 900_000L) } }
     private var isScanning = false
     @Volatile private var highPowerMode = true
     private val isConnecting = AtomicBoolean(false)
@@ -144,6 +145,10 @@ object BleManager {
                     try {
                         while (true) {
                             val clientSock = srv.accept() ?: break
+                            val remoteMac = runCatching { clientSock.remoteDevice?.address }.getOrNull().orEmpty()
+                            val nowAccept = System.currentTimeMillis()
+                            val failRec = if (remoteMac.isNotEmpty()) failedL2capByMac[remoteMac] else null
+                            if (failRec != null && failRec.first >= 3 && nowAccept - failRec.second < 60_000L) { runCatching { clientSock.close() }; continue }
                             if (activeSocket?.isConnected == true) {
                                 runCatching { clientSock.close() }
                                 continue
@@ -155,9 +160,10 @@ object BleManager {
                             attachSocket(clientSock, serverMode = true)
                             mainHandler.postDelayed({
                                 if (activeSocket === clientSock && !isHandshakeCompleted) {
+                                    if (remoteMac.isNotEmpty()) { val prev = failedL2capByMac[remoteMac]; val nowT = System.currentTimeMillis(); val nextC = if (prev != null && nowT - prev.second < 60_000L) prev.first + 1 else 1; failedL2capByMac[remoteMac] = nextC to nowT }
                                     runCatching { clientSock.close() }
                                 }
-                            }, 15_000L)
+                            }, 5_000L)
                         }
                     } catch (e: Exception) {
                         Log.d(TAG, "L2CAP server stopped: ${e.message}")
@@ -181,7 +187,7 @@ object BleManager {
                 .addServiceUuid(ParcelUuid(SERVICE_UUID))
                 .addServiceData(ParcelUuid(SERVICE_UUID), payload)
                 .build()
-            bleAdvertiser?.let { it.startAdvertising(settings, data, advertiseCallback); isAdvertising = true }
+            bleAdvertiser?.let { it.startAdvertising(settings, data, advertiseCallback); isAdvertising = true; mainHandler.removeCallbacks(beaconRotateRunnable); mainHandler.postDelayed(beaconRotateRunnable, 900_000L) }
         }
 
         if (!isScanning) {
@@ -264,7 +270,9 @@ object BleManager {
             try {
                 while (socket.isConnected) {
                     val len = input.readInt()
-                    if (len <= 0 || len > 524_288) {
+                    val maxFrame = if (!isHandshakeCompleted) 168 else 524_288
+                    if (len <= 0 || len > maxFrame || (!isHandshakeCompleted && len != 168)) {
+                        recordHandshakeFailure(runCatching { socket.remoteDevice?.address }.getOrNull())
                         throw IllegalStateException("Invalid frame length: $len")
                     }
                     val payload = ByteArray(len)
@@ -274,6 +282,7 @@ object BleManager {
                             onHandshakeReceived?.invoke(payload)
                         } else {
                             Log.w(TAG, "Closing socket on invalid pre-handshake frame (${payload.size} bytes)")
+                            recordHandshakeFailure(runCatching { socket.remoteDevice?.address }.getOrNull())
                             try { socket.close() } catch (_: Exception) {}
                         }
                     } else {
@@ -385,6 +394,8 @@ object BleManager {
             runCatching {
                 bleAdvertiser?.startAdvertising(settings, data, advertiseCallback)
                 isAdvertising = true
+                mainHandler.removeCallbacks(beaconRotateRunnable)
+                mainHandler.postDelayed(beaconRotateRunnable, 900_000L)
             }
         }
     }
@@ -424,7 +435,12 @@ object BleManager {
         }
     }
 
+    private val failedL2capByMac = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Long>>()
+    fun getActiveRemoteMac(): String? = runCatching { activeSocket?.remoteDevice?.address }.getOrNull()
+    fun recordHandshakeFailure(mac: String?) { if (mac.isNullOrBlank()) return; val nowT = System.currentTimeMillis(); if (failedL2capByMac.size >= 256) { failedL2capByMac.entries.removeIf { nowT - it.value.second >= 60_000L }; if (failedL2capByMac.size >= 256) failedL2capByMac.keys.firstOrNull()?.let { failedL2capByMac.remove(it) } }; val prev = failedL2capByMac[mac]; val nextC = if (prev != null && nowT - prev.second < 60_000L) prev.first + 1 else 1; failedL2capByMac[mac] = nextC to nowT }
+
     private fun stopAdvertising() {
+        mainHandler.removeCallbacks(beaconRotateRunnable)
         if (isAdvertising) {
             try { bleAdvertiser?.stopAdvertising(advertiseCallback) } catch (_: Exception) {}
             isAdvertising = false
