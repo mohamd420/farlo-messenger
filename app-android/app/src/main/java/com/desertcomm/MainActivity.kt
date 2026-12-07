@@ -399,10 +399,7 @@ fun ChatApp(
     var isMuted by remember { mutableStateOf(HardwareKeystore.isMuted(context)) }
     var appLockEnabled by remember { mutableStateOf(HardwareKeystore.isAppLockEnabled(context)) }
     var showSetPinDialog by remember { mutableStateOf(false) }
-    var newPinInput by remember { mutableStateOf("") }
     var showDisablePinDialog by remember { mutableStateOf(false) }
-    var disablePinInput by remember { mutableStateOf("") }
-    var disablePinErr by remember { mutableStateOf(false) }
     val sendModeState = remember { mutableStateOf(SendTransportMode.LOCAL_DIRECT) }; var sendMode by sendModeState
     var messageText by remember { mutableStateOf("") }
     val isRecordingState = remember { mutableStateOf(false) }; var isRecording by isRecordingState
@@ -666,8 +663,8 @@ fun ChatApp(
             wfdPeers = wfdPeers,
             onDismiss = { showSettingsDialog = false },
             onOpenMyQr = { showSettingsDialog = false; showMyQrDialog = true },
-            onRequestEnablePin = { newPinInput = ""; showSetPinDialog = true },
-            onRequestDisablePin = { disablePinInput = ""; disablePinErr = false; showDisablePinDialog = true },
+            onRequestEnablePin = { showSetPinDialog = true },
+            onRequestDisablePin = { showDisablePinDialog = true },
             onOpenBackup = { showSettingsDialog = false; showBackupDialog = true },
             onOpenMeshDiag = { showSettingsDialog = false; showMeshDiagDialog = true }
         )

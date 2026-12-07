@@ -578,7 +578,7 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_verifySenderPaylo
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_grpDeriveSenderTag(env: JNIEnv, _this: JObject, group_key: JByteArray, epoch: jni::sys::jint, sender_ed_pub: JByteArray) -> jni::sys::jbyteArray {
-    let gk = match jni_bytes32(&env, &group_key) { Some(b) => b, None => return std::ptr::null_mut() };
+    let gk = zeroize::Zeroizing::new(match jni_bytes32(&env, &group_key) { Some(b) => b, None => return std::ptr::null_mut() });
     let ed = match jni_bytes32(&env, &sender_ed_pub) { Some(b) => b, None => return std::ptr::null_mut() };
     if epoch <= 0 { return std::ptr::null_mut(); }
     let tag = blind_crypto::group_ratchet::derive_deterministic_sender_tag(&gk, epoch as u32, &ed);

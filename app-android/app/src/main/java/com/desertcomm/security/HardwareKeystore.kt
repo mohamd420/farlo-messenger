@@ -144,11 +144,11 @@ object HardwareKeystore {
     }
 
     fun getMyDisplayName(context: Context): String {
-        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString("my_display_name", "")?.trim() ?: ""
+        return EncryptedMetadataStore.getString(context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE), "my_display_name", "").trim()
     }
 
     fun setMyDisplayName(context: Context, name: String) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putString("my_display_name", name.trim().take(40)).apply()
+        EncryptedMetadataStore.putString(context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE), "my_display_name", name.trim().take(40))
     }
 
     fun getAllPeerProfileNames(context: Context): Map<String, String> {
@@ -165,14 +165,14 @@ object HardwareKeystore {
     }
 
     fun getHiddenChats(context: Context): Set<String> {
-        return (context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getStringSet("hidden_chats_v1", emptySet()) ?: emptySet()).map { it.uppercase() }.toSet()
+        return EncryptedMetadataStore.getStringSet(context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE), "hidden_chats_v1").map { it.uppercase() }.toSet()
     }
 
     fun hideChatFromList(context: Context, chatId: String): Set<String> {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val set = getHiddenChats(context).toMutableSet()
         set.add(chatId.trim().uppercase())
-        prefs.edit().putStringSet("hidden_chats_v1", set).apply()
+        EncryptedMetadataStore.putStringSet(prefs, "hidden_chats_v1", set)
         return set
     }
 
@@ -180,7 +180,7 @@ object HardwareKeystore {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val set = getHiddenChats(context).toMutableSet()
         if (set.remove(chatId.trim().uppercase())) {
-            prefs.edit().putStringSet("hidden_chats_v1", set).apply()
+            EncryptedMetadataStore.putStringSet(prefs, "hidden_chats_v1", set)
         }
         return set
     }

@@ -17,12 +17,7 @@ android {
         targetSdk = 37
         versionCode = 151
         versionName = "6.1.0"
-    }
-    dependenciesInfo {
-        includeInApk = false
-        includeInBundle = false
-    }
-    defaultConfig {
+
         ndk { abiFilters += listOf("arm64-v8a") }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

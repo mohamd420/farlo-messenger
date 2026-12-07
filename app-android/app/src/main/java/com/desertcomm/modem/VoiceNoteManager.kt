@@ -25,7 +25,6 @@ object VoiceNoteManager {
     private var recorder: MediaRecorder? = null
     private var currentFile: File? = null
     private var player: MediaPlayer? = null
-    private var activeTempFile: File? = null
     private var autoStopped = false
     private val handler = Handler(Looper.getMainLooper())
 
