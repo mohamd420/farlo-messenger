@@ -19,7 +19,7 @@ class FarloCoreUnitTest {
 
     @Test
     fun safeDns_blocksLoopbackPrivateCgnatAndLinkLocal() {
-        val blocked = listOf("127.0.0.1", "10.0.0.1", "100.64.0.1", "172.16.0.5", "192.168.1.5", "169.254.169.254", "::1")
+        val blocked = listOf("127.0.0.1", "10.0.0.1", "100.64.0.1", "172.16.0.5", "192.168.1.5", "169.254.169.254", "198.18.0.1", "192.0.2.1", "203.0.113.1", "::1")
         for (ip in blocked) {
             try {
                 EncryptedMediaTransfer.safeDns.lookup(ip)
@@ -63,16 +63,6 @@ class FarloCoreUnitTest {
         assertEquals("sada_v4_DEADBEEF", OnlineBlindRelay.topicForTag("DEADBEEF"))
     }
 
-    @Test
-    fun hardwareKeystore_deriveIdFromPubKey_isDeterministicAndDistinct() {
-        val k1 = ByteArray(32) { it.toByte() }
-        val k2 = ByteArray(32) { (it + 1).toByte() }
-        val id1 = HardwareKeystore.deriveIdFromPubKey(k1)
-        assertTrue(id1.startsWith("DC-"))
-        assertEquals(11, id1.length)
-        assertEquals(id1, HardwareKeystore.deriveIdFromPubKey(k1))
-        assertNotEquals(id1, HardwareKeystore.deriveIdFromPubKey(k2))
-    }
 
     @Test
     fun envelopeCodec_padAndUnpad_roundTripsExactly() {

@@ -70,3 +70,5 @@ jobs:
           nm -D --defined-only ../app-android/app/src/main/jniLibs/arm64-v8a/libdesertcomm_v3.so | awk '$3 ~ /^Java_com_desertcomm_/ {print $3}' | sort > /tmp/repo_jni.txt
           diff -u /tmp/ci_jni.txt /tmp/repo_jni.txt || { echo "ERROR: JNI export mismatch!"; exit 1; }
           echo "JNI symbols verified: $(wc -l < /tmp/ci_jni.txt) exact matches."
+          readelf -l ../ci-jniLibs/arm64-v8a/libdesertcomm_v3.so | grep -q "RWE" && { echo "ERROR: Executable stack!"; exit 1; } || true
+          readelf -l ../ci-jniLibs/arm64-v8a/libdesertcomm_v3.so | grep -q "0x4000" || { echo "ERROR: Missing 16KB LOAD alignment!"; exit 1; }

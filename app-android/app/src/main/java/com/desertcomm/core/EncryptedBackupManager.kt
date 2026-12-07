@@ -247,10 +247,6 @@ object EncryptedBackupManager {
                             incoming.forEach { e -> val idx = e.indexOf('=') ; if (idx > 0) { val gid = e.substring(0, idx).trim().uppercase(); if (HardwareKeystore.getGroupKey(context, gid) != null) merged[gid] = e.substring(idx + 1).trim() } }
                             com.desertcomm.security.EncryptedMetadataStore.putStringMap(encPrefs, "saved_groups", merged)
                         }
-                        else -> {
-                            val cur = (encPrefs.getStringSet(k, emptySet()) ?: emptySet()).toMutableSet().apply { addAll(incoming) }
-                            editor.putStringSet(k, cur)
-                        }
                     }
                     restoredItems++
                 }
@@ -259,9 +255,11 @@ object EncryptedBackupManager {
         if (!editor.commit()) error("فشل حفظ إعدادات النسخة الاحتياطية")
 
         val hist = bundle.optString("chat_history_json", "")
-        if (hist.isNotEmpty()) {
-            HardwareKeystore.saveEncryptedHistory(context, hist)
-            restoredItems++
+        if (hist.startsWith("JSON_V5|{")) {
+            runCatching { JSONObject(hist.removePrefix("JSON_V5|")) }.onSuccess {
+                HardwareKeystore.saveEncryptedHistory(context, hist)
+                restoredItems++
+            }
         }
         restoredItems
     }

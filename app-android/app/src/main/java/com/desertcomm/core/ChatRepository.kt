@@ -2102,7 +2102,7 @@ object ChatRepository {
     val lockedGroups: StateFlow<Set<String>> = _lockedGroups
     private var lockedGroupsLoaded = false
     fun isGroupLocked(context: Context, gid: String): Boolean {
-        if (!lockedGroupsLoaded) { val st = context.getSharedPreferences("desertcomm_secure_prefs", Context.MODE_PRIVATE).getStringSet("locked_groups", emptySet()) ?: emptySet(); _lockedGroups.value = st.map { it.uppercase() }.toSet(); lockedGroupsLoaded = true }
+        if (!lockedGroupsLoaded) { val st = com.desertcomm.security.EncryptedMetadataStore.getStringSet(context.getSharedPreferences("desertcomm_secure_prefs", Context.MODE_PRIVATE), "locked_groups"); _lockedGroups.value = st.map { it.uppercase() }.toSet(); lockedGroupsLoaded = true }
         return _lockedGroups.value.contains(gid.trim().uppercase())
     }
     private fun applyGroupLockLocal(context: Context, gid: String, locked: Boolean) {
@@ -2110,7 +2110,7 @@ object ChatRepository {
         val key = gid.trim().uppercase()
         val next = if (locked) _lockedGroups.value + key else _lockedGroups.value - key
         _lockedGroups.value = next
-        context.getSharedPreferences("desertcomm_secure_prefs", Context.MODE_PRIVATE).edit().putStringSet("locked_groups", next).apply()
+        com.desertcomm.security.EncryptedMetadataStore.putStringSet(context.getSharedPreferences("desertcomm_secure_prefs", Context.MODE_PRIVATE), "locked_groups", next)
     }
     fun setGroupLocked(context: Context, gid: String, locked: Boolean) {
         if (!gid.startsWith("GRP-") || !GroupAdminManager.isAdmin(context, gid, _myId.value)) return

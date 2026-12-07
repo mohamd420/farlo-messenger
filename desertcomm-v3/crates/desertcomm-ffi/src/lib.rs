@@ -216,7 +216,7 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_encodeSubNoise8Fs
         Ok(b) => b,
         Err(e) => { throw(&mut env, &format!("payload error: {e}")); return std::ptr::null_mut(); }
     };
-    if data.is_empty() || data.len() > 4096 { throw(&mut env, "8-FSK bounds"); return std::ptr::null_mut(); }; let pcm = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| { let syms = dsp_modem::sub_noise_8fsk::encode_8fsk_frame(&data); dsp_modem::sub_noise_8fsk::synthesize_8fsk_pcm(&syms, base_freq_hz, sample_rate.max(8000) as u32) })) { Ok(p) => p, Err(_) => { throw(&mut env, "8-FSK panic"); return std::ptr::null_mut(); } };
+    if data.is_empty() || data.len() > 21 { throw(&mut env, "8-FSK frame max 21 bytes"); return std::ptr::null_mut(); }; let pcm = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| { let syms = dsp_modem::sub_noise_8fsk::encode_8fsk_frame(&data); dsp_modem::sub_noise_8fsk::synthesize_8fsk_pcm(&syms, base_freq_hz, sample_rate.max(8000) as u32) })) { Ok(p) => p, Err(_) => { throw(&mut env, "8-FSK panic"); return std::ptr::null_mut(); } };
     let out = match env.new_short_array(pcm.len() as i32) {
         Ok(a) => a,
         Err(e) => { throw(&mut env, &format!("new_short_array: {e}")); return std::ptr::null_mut(); }
