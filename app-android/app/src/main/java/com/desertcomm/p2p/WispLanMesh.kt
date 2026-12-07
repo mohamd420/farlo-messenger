@@ -16,7 +16,7 @@ object WispLanMesh {
     private const val PORT = 49155
     private const val MULTICAST_GROUP = "239.255.77.77"
 
-    private val ioExecutor = Executors.newCachedThreadPool()
+    private val ioExecutor = java.util.concurrent.ThreadPoolExecutor(1, 4, 30L, java.util.concurrent.TimeUnit.SECONDS, java.util.concurrent.ArrayBlockingQueue(32), java.util.concurrent.ThreadPoolExecutor.DiscardPolicy())
     private var multicastLock: WifiManager.MulticastLock? = null
     private var rxSocket: MulticastSocket? = null
     @Volatile private var running = false
@@ -48,12 +48,12 @@ object WispLanMesh {
                     sock.joinGroup(group)
                 }
 
-                val buf = ByteArray(2048)
+                val buf = ByteArray(2048); val ipRates = HashMap<String, Pair<Long, Int>>()
                 while (running) {
                     val pkt = DatagramPacket(buf, buf.size)
                     sock.receive(pkt)
                     val text = String(pkt.data, pkt.offset, pkt.length, Charsets.UTF_8)
-                    if (text.startsWith("DTN|")) {
+                    val srcIp = pkt.address?.hostAddress ?: ""; val nowSec = System.currentTimeMillis() / 1000L; val prevR = ipRates[srcIp]; val cnt = if (prevR != null && prevR.first == nowSec) prevR.second + 1 else 1; if (ipRates.size > 128) ipRates.clear(); ipRates[srcIp] = nowSec to cnt; if (cnt <= 15 && text.startsWith("DTN|")) {
                         onPacketReceived?.invoke(text)
                     }
                 }

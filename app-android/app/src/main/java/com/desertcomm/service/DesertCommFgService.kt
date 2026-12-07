@@ -139,10 +139,7 @@ class DesertCommFgService : Service() {
         val restartIntent = Intent(applicationContext, DesertCommFgService::class.java).apply {
             putExtra(EXTRA_TACTICAL_MODE, _tacticalMode.value)
         }
-        val pi = PendingIntent.getService(
-            applicationContext, 3109, restartIntent,
-            PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val pi = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) PendingIntent.getForegroundService(applicationContext, 3110, restartIntent, PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE) else PendingIntent.getService(applicationContext, 3110, restartIntent, PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE)
         val am = getSystemService(Context.ALARM_SERVICE) as? AlarmManager
         am?.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + 2_000L, pi)
         super.onTaskRemoved(rootIntent)
@@ -164,7 +161,9 @@ class DesertCommFgService : Service() {
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = getSystemService(NotificationManager::class.java)
-            val ch = NotificationChannel(CHANNEL_ID, "Farlo Radio Core", NotificationManager.IMPORTANCE_MIN)
+            val ch = NotificationChannel(CHANNEL_ID, "Farlo Radio Core", NotificationManager.IMPORTANCE_MIN).apply {
+                setShowBadge(false)
+            }
             nm.createNotificationChannel(ch)
         }
     }
@@ -191,6 +190,7 @@ class DesertCommFgService : Service() {
     }
 
     override fun onDestroy() {
+        runCatching { com.desertcomm.core.ChatRepository.flushDedupNow(applicationContext) }
         handler.removeCallbacks(tickRunnable)
         networkCallback?.let { cb ->
             runCatching {

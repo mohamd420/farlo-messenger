@@ -50,7 +50,9 @@ object NativeBridgeV3 {
     external fun deriveIdV5(edPub: ByteArray, xPub: ByteArray): String?
     external fun bleGenerateSessionKey(): ByteArray?
     external fun bleComputeSharedKeyFor(myPub: ByteArray, peerPub: ByteArray): ByteArray?
-    external fun verifySenderPayload(sigBundle: ByteArray, payload: ByteArray): Boolean
+    external fun verifySenderPayload(expectedVk: ByteArray, sigBundle: ByteArray, payload: ByteArray): Boolean
+    external fun grpDeriveSenderTag(groupKey: ByteArray, epoch: Int, senderEdPub: ByteArray): ByteArray?
+    external fun derivePairDayTag(myPriv: ByteArray, peerPub: ByteArray, utcDay: Long): String?
     external fun verifyNostrEventK256(idHex: String, pubkeyHex: String, createdAt: Long, kind: Int, tagsJson: String, content: String, sigHex: String): Boolean
     external fun buildNostrEventK256(pTagHex: String, content: String, createdAt: Long, kind: Int): String?
     external fun pqGenerateMlkem768Keypair(): Array<ByteArray>?

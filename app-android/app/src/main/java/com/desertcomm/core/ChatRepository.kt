@@ -65,7 +65,8 @@ object ChatRepository {
             return false
         }
         val sb = runCatching { Base64.decode(sigB64, Base64.NO_WRAP) }.getOrNull()
-        if (sb == null || sb.size != 96 || !NativeBridgeV3.verifySenderPayload(sb, canonical)) {
+        val expEd = if (sb != null && sb.size == 96) (HardwareKeystore.getPeerEdKey(appContext, sender) ?: sb.copyOfRange(0, 32)) else null
+        if (sb == null || sb.size != 96 || expEd == null || !NativeBridgeV3.verifySenderPayload(expEd, sb, canonical)) {
             BleManager.setStatus(com.desertcomm.ui.SadaStrings.tr("⚠️ تم رفض رسالة مزوّرة التوقيع من $sender", "⚠️ Rejected forged signature from $sender"))
             return false
         }
@@ -127,7 +128,8 @@ object ChatRepository {
         val sigBlock = raw.copyOfRange(64, 160)
         val peerEdPub = sigBlock.copyOfRange(0, 32)
         val payload = "BLE-HS-V5|".toByteArray(Charsets.UTF_8) + ephPub + peerXPub + (expectedPeerEph ?: ByteArray(0)) + tsBytes
-        if (!NativeBridgeV3.verifySenderPayload(sigBlock, payload)) return null
+        val expBleEd = HardwareKeystore.getPeerEdKey(ctx, HardwareKeystore.deriveIdV5(peerEdPub, peerXPub).orEmpty()) ?: peerEdPub
+        if (!NativeBridgeV3.verifySenderPayload(expBleEd, sigBlock, payload)) return null
         val derivedId = HardwareKeystore.deriveIdV5(peerEdPub, peerXPub) ?: return null
         val expectedPrefix = BleManager.connectedPeerId?.trim()?.uppercase()
         if (!expectedPrefix.isNullOrEmpty() && expectedPrefix.startsWith("DC-") && !derivedId.startsWith(expectedPrefix, ignoreCase = true)) {
@@ -218,7 +220,7 @@ object ChatRepository {
     fun sendReaction(appContext: Context, chatId: String, targetUid: String, emoji: String, sendMode: SendTransportMode) {
         val updated = _reactions.value.toMutableMap()
         if (updated.size >= 500) updated.keys.firstOrNull()?.let { updated.remove(it) }
-        updated["$chatId|$targetUid"] = emoji.take(8)
+        updated["${chatId.trim().uppercase()}|$targetUid"] = emoji.take(8)
         _reactions.value = updated
         sendMessage(appContext, chatId, "REACT|$targetUid|${emoji.take(8)}", sendMode)
     }
@@ -305,15 +307,157 @@ object ChatRepository {
     private val autoPqResyncLastMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
     @Volatile private var lastPqResyncBroadcastMs: Long = 0L
 
+    private val _peerLastSeenMs = kotlinx.coroutines.flow.MutableStateFlow(emptyMap<String, Long>())
+    val peerLastSeenMs = _peerLastSeenMs.asStateFlow()
+    private val _myBio = kotlinx.coroutines.flow.MutableStateFlow("")
+    val myBio = _myBio.asStateFlow()
+    private val _myAvatarB64 = kotlinx.coroutines.flow.MutableStateFlow("")
+    val myAvatarB64 = _myAvatarB64.asStateFlow()
+    private val _peerBios = kotlinx.coroutines.flow.MutableStateFlow(emptyMap<String, String>())
+    val peerBios = _peerBios.asStateFlow()
+    private val _peerAvatars = kotlinx.coroutines.flow.MutableStateFlow(emptyMap<String, String>())
+    val peerAvatars = _peerAvatars.asStateFlow()
+    @Volatile private var profilesLoaded = false
+
+    fun ensureProfilesLoaded(context: Context) {
+        if (profilesLoaded) return
+        profilesLoaded = true
+        _myBio.value = HardwareKeystore.getMyBio(context)
+        _myAvatarB64.value = HardwareKeystore.getMyAvatarB64(context)
+        _peerBios.value = HardwareKeystore.getAllPeerBios(context)
+        _peerAvatars.value = HardwareKeystore.getAllPeerAvatars(context)
+    }
+
+    private val v6CapablePeers = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val syncedProfileToV6Peers = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+    private fun markPeerV6AndSyncProfile(context: Context, peerId: String) {
+        val clean = peerId.trim().uppercase()
+        if (!clean.startsWith("DC-")) return
+        v6CapablePeers.add(clean)
+        if (syncedProfileToV6Peers.add(clean)) {
+            ensureProfilesLoaded(context)
+            val b = _myBio.value
+            val av = _myAvatarB64.value
+            if (b.isNotBlank()) sendControlEnvelope(context, clean, "PROFILE_BIO|$b", SendTransportMode.LOCAL_DIRECT)
+            if (av.isNotBlank()) sendControlEnvelope(context, clean, "PROFILE_AVATAR|$av", SendTransportMode.LOCAL_DIRECT)
+        }
+    }
+
+    fun setMyBio(context: Context, rawBio: String) {
+        val clean = rawBio.trim().take(120)
+        HardwareKeystore.setMyBio(context, clean)
+        _myBio.value = clean
+        v6CapablePeers.toList().forEach { tid -> sendControlEnvelope(context, tid, "PROFILE_BIO|$clean", SendTransportMode.LOCAL_DIRECT) }
+    }
+
+    fun setMyAvatarB64(context: Context, b64: String) {
+        val clean = b64.trim().take(32_000)
+        HardwareKeystore.setMyAvatarB64(context, clean)
+        _myAvatarB64.value = clean
+        v6CapablePeers.toList().forEach { tid -> sendControlEnvelope(context, tid, "PROFILE_AVATAR|$clean", SendTransportMode.LOCAL_DIRECT) }
+    }
+    private val sentReadUids = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
+    private val lastPresenceSentMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val msgUidToHopUid = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    private fun recordPeerSeen(peerId: String) {
+        val clean = peerId.trim().uppercase()
+        if (!clean.startsWith("DC-")) return
+        val now = System.currentTimeMillis()
+        mainHandler.post {
+            val map = _peerLastSeenMs.value.toMutableMap()
+            map[clean] = now
+            _peerLastSeenMs.value = map
+        }
+    }
+
+    fun formatLastSeen(lastSeenMs: Long?): String? {
+        if (lastSeenMs == null || lastSeenMs <= 0L) return null
+        val diff = System.currentTimeMillis() - lastSeenMs
+        if (diff < 90_000L) return com.desertcomm.ui.SadaStrings.tr("متصل الآن", "Online")
+        val tStr = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(lastSeenMs))
+        return if (diff < 86_400_000L) {
+            com.desertcomm.ui.SadaStrings.tr("آخر ظهور $tStr", "Last seen $tStr")
+        } else {
+            val dStr = SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(Date(lastSeenMs))
+            com.desertcomm.ui.SadaStrings.tr("آخر ظهور $dStr", "Last seen $dStr")
+        }
+    }
+
+    private val v6ProbeSentMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    fun probeV6Capability(context: Context, chatId: String) {
+        val clean = chatId.trim().uppercase()
+        if (!clean.startsWith("DC-")) return
+        val now = System.currentTimeMillis()
+        val prev = v6ProbeSentMs[clean] ?: 0L
+        if (now - prev < 120_000L) return
+        v6ProbeSentMs[clean] = now
+        // ACK|v6_CAP is silently ignored by v5.2.8 (no message shown), while v6 peers recognize it!
+        sendControlEnvelope(context, clean, "ACK|v6_CAP", SendTransportMode.LOCAL_DIRECT)
+    }
+
+    fun sendPresenceHeartbeat(context: Context, chatId: String) {
+        val clean = chatId.trim().uppercase()
+        if (!clean.startsWith("DC-")) return
+        probeV6Capability(context, clean)
+        if (!v6CapablePeers.contains(clean)) return
+        if (!HardwareKeystore.isPresenceEnabled(context)) return
+        val now = System.currentTimeMillis()
+        val prev = lastPresenceSentMs[clean] ?: 0L
+        if (now - prev < 45_000L) return
+        lastPresenceSentMs[clean] = now
+        sendControlEnvelope(context, clean, "PRESENCE|v6", SendTransportMode.LOCAL_DIRECT)
+    }
+
+    fun markMediaOpened(context: Context, chatId: String, msgUid: String) {
+        val clean = chatId.trim().uppercase()
+        if (!clean.startsWith("DC-")) return
+        if (!v6CapablePeers.contains(clean)) return
+        if (!HardwareKeystore.isReadReceiptsEnabled(context)) return
+        val key = "$clean|$msgUid"
+        if (!sentReadUids.add(key)) return
+        sendControlEnvelope(context, clean, "READ|$msgUid", SendTransportMode.LOCAL_DIRECT)
+    }
+
+    private fun applyReadReceipts(chatId: String, uids: List<String>) {
+        val targetSet = uids.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        if (targetSet.isEmpty()) return
+        mainHandler.post {
+            val map = _conversations.value.toMutableMap()
+            var changed = false
+            val list = map[chatId]?.map { m ->
+                if (m.isMe && m.uid in targetSet && m.statusBadge != "✓✓R") {
+                    changed = true
+                    m.copy(statusBadge = "✓✓R")
+                } else m
+            } ?: return@post
+            if (changed) {
+                map[chatId] = list
+                _conversations.value = map
+                appCtxRef?.let { persistHistoryToDisk(it, map) }
+            }
+        }
+    }
+
     fun getShareableContactCode(): String {
         val pub = myStaticPub ?: return _myId.value
         val ed = myStaticEdPub; val keyPart = if (ed != null) Base64.encodeToString(pub, Base64.NO_WRAP) + "." + Base64.encodeToString(ed, Base64.NO_WRAP) else Base64.encodeToString(pub, Base64.NO_WRAP); return _myId.value + ":" + keyPart
     }
 
+    fun getShareableCodeForPeer(context: Context, peerId: String): String? {
+        val clean = peerId.trim().uppercase()
+        if (clean == _myId.value.uppercase()) return getShareableContactCode()
+        val xPub = HardwareKeystore.getPeerPublicKey(context, clean) ?: return null
+        val edPub = HardwareKeystore.getPeerEdKey(context, clean) ?: return null
+        return "$clean:${Base64.encodeToString(xPub, Base64.NO_WRAP)}.${Base64.encodeToString(edPub, Base64.NO_WRAP)}"
+    }
+
     private val pendingMessages = mutableMapOf<Int, MutableList<ByteArray>>()
     private val completedMsgIds = LinkedHashSet<Int>()
     private fun padEnvelopePayload(s: String): String {
-        val buckets = intArrayOf(256, 512, 1024, 2048)
+        val buckets = intArrayOf(256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536)
         val target = buckets.firstOrNull { it > s.length + 12 } ?: return s
         val padLen = target - s.length - 12
         val pad = Base64.encodeToString(ByteArray((padLen * 3 / 4) + 3).also { SecureRandom().nextBytes(it) }, Base64.NO_WRAP).take(padLen)
@@ -329,22 +473,38 @@ object ChatRepository {
 
     private val pqActiveTags = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private val pqOfferedPeers = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val pqSuspendedPeers = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val pendingGroupWelcomes = java.util.concurrent.ConcurrentHashMap<String, MutableList<String>>()
+    private val pendingStrictPqMsgs = java.util.concurrent.ConcurrentHashMap<String, MutableList<Pair<String, SendTransportMode>>>()
+    private fun flushPendingAfterPqReady(appContext: Context, peerId: String) { val norm = peerId.trim().uppercase(); pqSuspendedPeers.remove(norm); refreshOnlineSubscriptions(appContext); pendingGroupWelcomes.remove(norm)?.forEach { wp -> sendControlEnvelope(appContext, norm, wp, SendTransportMode.LOCAL_DIRECT) }; pendingStrictPqMsgs.remove(norm)?.forEach { (pt, sm) -> cryptoExecutor.execute { sendMessage(appContext, norm, pt, sm, skipLocalAppend = true) } } }
+    fun isStrictPqMode(context: Context): Boolean = context.getSharedPreferences("desertcomm_secure_prefs", Context.MODE_PRIVATE).getBoolean("strict_pq_mode", false)
+    fun setStrictPqMode(context: Context, enabled: Boolean) { context.getSharedPreferences("desertcomm_secure_prefs", Context.MODE_PRIVATE).edit().putBoolean("strict_pq_mode", enabled).apply() }
 
 
     private val deliveredDtnMap = HashMap<String, Long>()
     private var dedupLoaded = false
+    @Volatile private var dedupDirty = false
+    @Volatile private var dedupFlushScheduled = false
+    fun flushDedupNow(ctx: Context) { synchronized(deliveredDtnMap) { dedupFlushScheduled = false; if (!dedupDirty) return; dedupDirty = false; val file = java.io.File(ctx.filesDir, "farlo_dedup_24h.txt"); runCatching { val sb = StringBuilder(); deliveredDtnMap.forEach { (k, v) -> sb.append(k).append('|').append(v).append('\n') }; val enc = HardwareKeystore.encryptKeystoreAad(sb.toString().toByteArray(Charsets.UTF_8), "farlo_dedup_24h_v6") ?: return@runCatching; val tmp = java.io.File(ctx.filesDir, "farlo_dedup_24h.txt.tmp"); tmp.writeText(enc, Charsets.UTF_8); if (!tmp.renameTo(file)) { tmp.copyTo(file, true); tmp.delete() } } } }
+    @Volatile private var dedupHmacKey: ByteArray? = null
+    private fun computeDedupTag(uid: String): String {
+        val k = dedupHmacKey ?: run { val md = java.security.MessageDigest.getInstance("SHA-256"); md.update("FARLO-DEDUP-KEY-v6|".toByteArray(Charsets.UTF_8)); md.update(_myId.value.toByteArray(Charsets.UTF_8)); myStaticPriv?.let { md.update(it) }; md.digest().also { dedupHmacKey = it } }
+        val mac = javax.crypto.Mac.getInstance("HmacSHA256"); mac.init(javax.crypto.spec.SecretKeySpec(k, "HmacSHA256"))
+        return mac.doFinal(uid.toByteArray(Charsets.UTF_8)).take(16).joinToString("") { "%02x".format(it) }
+    }
     private fun markDeliveredOnce(ctx: Context, uid: String): Boolean {
         synchronized(deliveredDtnMap) {
             val now = System.currentTimeMillis(); val cutoff = now - 90_000_000L
             val file = java.io.File(ctx.filesDir, "farlo_dedup_24h.txt")
             if (!dedupLoaded) {
-                if (file.exists()) runCatching { file.forEachLine { l -> val i = l.lastIndexOf('|'); if (i > 0) { val t = l.substring(i + 1).toLongOrNull() ?: 0L; if (t >= cutoff) deliveredDtnMap[l.substring(0, i)] = t } } }
+                if (file.exists()) runCatching { val rawTxt = file.readText(Charsets.UTF_8); val plain = if (rawTxt.startsWith("enc:")) HardwareKeystore.decryptKeystoreAad(rawTxt, "farlo_dedup_24h_v6")?.toString(Charsets.UTF_8).orEmpty() else rawTxt; plain.lineSequence().forEach { l -> val i = l.lastIndexOf('|'); if (i > 0) { val t = l.substring(i + 1).toLongOrNull() ?: 0L; if (t >= cutoff) deliveredDtnMap[l.substring(0, i)] = t } } }
                 dedupLoaded = true
             }
             deliveredDtnMap.entries.removeIf { it.value < cutoff }
-            if (deliveredDtnMap.containsKey(uid)) return false
-            deliveredDtnMap[uid] = now
-            runCatching { val tmp = java.io.File(ctx.filesDir, "farlo_dedup_24h.txt.tmp"); tmp.bufferedWriter().use { w -> deliveredDtnMap.forEach { (k, v) -> w.write("$k|$v\n") } }; if (!tmp.renameTo(file)) { tmp.copyTo(file, true); tmp.delete() } }
+            val keyH = computeDedupTag(uid)
+            if (deliveredDtnMap.containsKey(keyH)) return false
+            deliveredDtnMap[keyH] = now
+            dedupDirty = true; if (!dedupFlushScheduled) { dedupFlushScheduled = true; val appC = ctx.applicationContext; mainHandler.postDelayed({ diskExecutor.execute { flushDedupNow(appC) } }, 2_000L) }
             return true
         }
     }
@@ -369,7 +529,22 @@ object ChatRepository {
         return md.digest().take(8).joinToString("") { "%02X".format(it) }
     }
 
-    private fun nowTime(): String = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+    private fun pairDayTag(ctx: Context, peerId: String, dayOffset: Long = 0L): String {
+        val priv = myStaticPriv ?: return blindDestTag(peerId)
+        val peerPub = HardwareKeystore.getPeerPublicKey(ctx, peerId) ?: return blindDestTag(peerId)
+        val day = (System.currentTimeMillis() / 86_400_000L) + dayOffset
+        return NativeBridgeV3.derivePairDayTag(priv, peerPub, day) ?: blindDestTag(peerId)
+    }
+    private fun allKnownPairPeers(ctx: Context): Set<String> { val s = LinkedHashSet<String>(_savedPeers.value); _groups.value.keys.forEach { gid -> GroupAdminManager.loadRoster(ctx, gid)?.members?.forEach { m -> if (!m.id.equals(_myId.value, ignoreCase = true)) s.add(m.id.uppercase()) } }; return s }
+    private fun isMyPairDayTag(ctx: Context, destTag: String): Boolean = allKnownPairPeers(ctx).any { p -> pairDayTag(ctx, p, 0L) == destTag || pairDayTag(ctx, p, -1L) == destTag || pairDayTag(ctx, p, 1L) == destTag }
+    private fun initDeterministicGroupState(ctx: Context, gid: String, epoch: Int): ByteArray? {
+        val st = NativeBridgeV3.grpInitSenderState(epoch) ?: return null
+        val gk = HardwareKeystore.getGroupKey(ctx, gid); val ed = myStaticEdPub
+        if (st.size >= 16 && gk != null && ed != null) { NativeBridgeV3.grpDeriveSenderTag(gk, epoch, ed)?.let { d -> if (d.size == 8) System.arraycopy(d, 0, st, 8, 8) } }
+        return st
+    }
+
+    private fun nowTime(): String = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
 
     fun startEngine(appContext: Context) {
         if (engineStarted) return
@@ -390,7 +565,6 @@ object ChatRepository {
         }
         myStaticPriv = sPriv
         myStaticPub = sPub
-        NativeBridgeV3.deriveEdPublicKey(sPriv)?.let { edPub -> appContext.getSharedPreferences("desertcomm_secure_prefs", Context.MODE_PRIVATE).edit().putString("static_ed_pub_b64", Base64.encodeToString(edPub, Base64.NO_WRAP)).apply() }
         val edPub = NativeBridgeV3.deriveEdPublicKey(sPriv) ?: error("Ed25519 keygen failed"); myStaticEdPub = edPub; appContext.getSharedPreferences("desertcomm_secure_prefs", Context.MODE_PRIVATE).edit().putString("static_ed_pub_b64", Base64.encodeToString(edPub, Base64.NO_WRAP)).commit(); val permanent = HardwareKeystore.deriveIdV5(edPub, sPub) ?: error("ID v5 derivation failed")
         _myId.value = permanent
         _myDisplayName.value = HardwareKeystore.getMyDisplayName(appContext)
@@ -423,7 +597,7 @@ object ChatRepository {
             // F-05: Do not auto-flush unauthenticated DTN queue over raw Wi-Fi Direct; only explicit E2EE messages are sent
             BleManager.setStatus(com.desertcomm.ui.SadaStrings.tr("Wi-Fi Direct جاهز (تشفير طرفي نشط)", "Wi-Fi Direct ready (E2EE active)"))
         }
-        WifiDirectManager.start(appContext)
+        if (!HardwareKeystore.isTorProxyEnabled(appContext)) WifiDirectManager.start(appContext)
         WispLanMesh.onPacketReceived = { pkt ->
             if (!HardwareKeystore.isTorProxyEnabled(appContext)) {
                 cryptoExecutor.execute { handleIncoming(appContext, pkt, fromLan = true) }
@@ -463,6 +637,7 @@ object ChatRepository {
         BleManager.onHandshakeReceived = hs@{ rawHandshake ->
             val peerPubKey = verifyBleHandshake(appContext, rawHandshake, if (BleManager.isServer) null else myBleEphPub) ?: run {
                 BleManager.setStatus("⚠️ تم رفض مصافحة بلوتوث غير موقّعة")
+                BleManager.recordHandshakeFailure(BleManager.getActiveRemoteMac())
                 BleManager.disconnectActivePeer()
                 return@hs
             }
@@ -550,7 +725,7 @@ object ChatRepository {
             }
         }
 
-        BleManager.startDiscoveryAndServer(appContext, permanent)
+        if (!HardwareKeystore.isTorProxyEnabled(appContext)) BleManager.startDiscoveryAndServer(appContext, permanent)
         dtnScheduler.scheduleWithFixedDelay({
             runCatching {
                 if (_dtnQueuedCount.value <= 0) return@runCatching
@@ -605,7 +780,7 @@ object ChatRepository {
                 val rawBody = parts[4]
                 val myTag = blindDestTag(localId)
 
-                val matchedGroupId = _groups.value.keys.firstOrNull { grpDayTag(appContext, it, 0L) == destTag || grpDayTag(appContext, it, -1L) == destTag || blindDestTag(it) == destTag }
+                val matchedGroupId = _groups.value.keys.firstOrNull { grpDayTag(appContext, it, 0L) == destTag || grpDayTag(appContext, it, -1L) == destTag || grpDayTag(appContext, it, 1L) == destTag || blindDestTag(it) == destTag }
                 if (matchedGroupId != null && rawBody.startsWith("GRP2:")) {
             var grpDecOk = false
             if (true) {
@@ -618,12 +793,28 @@ object ChatRepository {
                     val selfSt = HardwareKeystore.loadGroupChainState(appContext, matchedGroupId, epNow, "SELF")
                     val selfStagHex = if (selfSt != null && selfSt.size >= 16) selfSt.copyOfRange(8, 16).joinToString("") { "%02x".format(it) } else null
                     if (peekStagHex != null && peekStagHex == selfStagHex) return
-                    val decTriple = runCatching {
-                        decryptGroupMessageTentative(appContext, matchedGroupId, gKey, rawBody.removePrefix("GRP2:"))
-                    }.getOrNull()
-                    val dec = decTriple?.first
-                    if (dec != null) grpDecOk = true
-                    if (dec == null && peekStagHex != null) {
+                    var grpVSender = ""; var grpVBody = ""; var grpVUid = ""; var grpDecNull = false
+                    synchronized(groupLock(matchedGroupId)) {
+                        val decTriple = runCatching { decryptGroupMessageTentative(appContext, matchedGroupId, gKey, rawBody.removePrefix("GRP2:")) }.getOrNull()
+                        val dec = decTriple?.first
+                        if (dec != null) {
+                            grpDecOk = true
+                            if (dec.startsWith("MSG2|v5|")) {
+                                val mp = dec.split("|", limit = 8)
+                                if (mp.size == 8) {
+                                    val sId = mp[2].uppercase(); val tsMs = mp[5].toLongOrNull(); val nowMs = System.currentTimeMillis(); val sUid = mp[4].trim()
+                                    if (mp[3].uppercase() == matchedGroupId.uppercase() && tsMs != null && tsMs >= nowMs - 86_400_000L && tsMs <= nowMs + 600_000L && UUID_STRICT_REGEX.matches(sUid) && sId != localId && !_blockedPeers.value.contains(sId)) {
+                                        val gp = mp[6].split(".", limit = 2); val bTxt = mp[7]; val gCanonStr = "MSG2|v5|$sId|${mp[3]}|${mp[4]}|${mp[5]}|${gp[0]}|$bTxt"
+                                        val grpEp = HardwareKeystore.getGroupEpoch(appContext, matchedGroupId); val stagHexCheck = decTriple.second; val stagOwner = GroupAdminManager.getSenderTagOwner(appContext, matchedGroupId, grpEp, stagHexCheck)
+                                        if (verifyAndPinSenderKeys(appContext, sId, gp[0], gp.getOrNull(1), gCanonStr.toByteArray(Charsets.UTF_8)) && GroupAdminManager.isVerifiedMember(appContext, matchedGroupId, grpEp, sId) && stagOwner != null && stagOwner.equals(sId, ignoreCase = true) && HardwareKeystore.saveGroupChainState(appContext, matchedGroupId, grpEp, stagHexCheck, decTriple.third) && markDeliveredOnce(appContext, "$sId:$sUid")) {
+                                            grpVSender = sId; grpVBody = bTxt; grpVUid = sUid
+                                        }
+                                    }
+                                }
+                            }
+                        } else { grpDecNull = true }
+                    }
+                    if (grpDecNull && peekStagHex != null) {
                         val hasKnownChain = HardwareKeystore.loadGroupChainState(appContext, matchedGroupId, epNow, peekStagHex) != null
                         if (!hasKnownChain) {
                             val taggedEnv = "$peekStagHex|$rawText"
@@ -655,32 +846,72 @@ object ChatRepository {
                             }
                         }
                     }
-                            if (dec != null && dec.startsWith("MSG2|v5|")) {
-                                val isV5 = dec.startsWith("MSG2|v5|")
-                                val mp = if (isV5) dec.split("|", limit = 8) else dec.split("|", limit = 4)
-                                if ((isV5 && mp.size == 8) || (!isV5 && mp.size == 4)) {
-                                    val sender = if (isV5) mp[2].uppercase() else mp[1].uppercase()
-                                    if (isV5 && mp[3].uppercase() != matchedGroupId.uppercase()) return
-                                    val tsMs = mp[5].toLongOrNull() ?: return; val nowMs = System.currentTimeMillis(); if (tsMs < nowMs - 86_400_000L || tsMs > nowMs + 600_000L) return; val signedMsgUid = mp[4].trim(); if (!UUID_STRICT_REGEX.matches(signedMsgUid)) return; val signedUid = "$sender:$signedMsgUid"
-                                    if (sender != localId && !_blockedPeers.value.contains(sender)) {
-                                        val gp = (if (isV5) mp[6] else mp[2]).split(".", limit = 2)
-                                        val bodyText = if (isV5) mp[7] else mp[3]
-                                        val gCanonStr = if (isV5) "MSG2|v5|$sender|${mp[3]}|${mp[4]}|${mp[5]}|${gp[0]}|$bodyText" else "MSG|$sender|${gp[0]}|$bodyText"
-                                        if (!verifyAndPinSenderKeys(appContext, sender, gp[0], gp.getOrNull(1), gCanonStr.toByteArray(Charsets.UTF_8))) return
-                                        val grpEp = HardwareKeystore.getGroupEpoch(appContext, matchedGroupId)
-                                        if (!GroupAdminManager.isVerifiedMember(appContext, matchedGroupId, grpEp, sender)) return
-                                        val stagHexCheck = decTriple?.second ?: return
-                                        val stagOwner = GroupAdminManager.getSenderTagOwner(appContext, matchedGroupId, grpEp, stagHexCheck)
-                                        if (stagOwner == null || !stagOwner.equals(sender, ignoreCase = true)) return
-                                        val pendingSt = decTriple.third
-                                        if (!HardwareKeystore.saveGroupChainState(appContext, matchedGroupId, grpEp, stagHexCheck, pendingSt)) return
-                                        if (!markDeliveredOnce(appContext, signedUid)) return
-                                        val body = bodyText
-                                        if (body.startsWith("PROFILE_NAME|")) {
+                            if (grpVSender.isNotEmpty()) {
+                                if (true) {
+                                    if (true) {
+                                        val sender = grpVSender; val body = grpVBody; val signedMsgUid = grpVUid; val isTrustedSender = true
+                                        if (body.startsWith("PROFILE_NAME|")) { if (!isTrustedSender) return;
                                             val pname = body.removePrefix("PROFILE_NAME|").trim().take(40)
                                             if (pname.isNotEmpty()) {
                                                 HardwareKeystore.setPeerProfileName(appContext, sender, pname)
                                                 _peerProfileNames.value = HardwareKeystore.getAllPeerProfileNames(appContext)
+                                            }
+                                            return
+                                        }
+                                        if (body.startsWith("PROFILE_BIO|")) { if (!isTrustedSender) return;
+                                            val pbio = body.removePrefix("PROFILE_BIO|").trim().take(120)
+                                            HardwareKeystore.setPeerBio(appContext, sender, pbio)
+                                            _peerBios.value = HardwareKeystore.getAllPeerBios(appContext)
+                                            return
+                                        }
+                                        if (body.startsWith("PROFILE_AVATAR|")) { if (!isTrustedSender) return;
+                                            val pav = body.removePrefix("PROFILE_AVATAR|").trim()
+                                            val avBmpCheck = if (pav.length in 32..32_000) ImageHelper.decodeBase64ToBitmap(pav) else null; if (avBmpCheck != null && avBmpCheck.width in 16..512 && avBmpCheck.height in 16..512) {
+                                                HardwareKeystore.setPeerAvatarB64(appContext, sender, pav)
+                                                _peerAvatars.value = HardwareKeystore.getAllPeerAvatars(appContext)
+                                            }
+                                            return
+                                        }
+                                        val isGroupAdminSender = GroupAdminManager.isAdmin(appContext, matchedGroupId, sender)
+                                        val isAllowedWhileLocked = body.startsWith("GRP_LEAVE|") || body.startsWith("PROFILE_")
+                                        if (isGroupLocked(appContext, matchedGroupId) && !isGroupAdminSender && !isAllowedWhileLocked) return
+                                        if (body.startsWith("GRP_NAME|")) {
+                                            if (GroupAdminManager.isAdmin(appContext, matchedGroupId, sender)) {
+                                                val newGn = body.removePrefix("GRP_NAME|").trim().take(48)
+                                                if (newGn.isNotEmpty()) {
+                                                    HardwareKeystore.getGroupKey(appContext, matchedGroupId)?.let { gk -> _groups.value = HardwareKeystore.saveGroup(appContext, matchedGroupId, newGn, gk) }
+                                                    _nicknames.value = HardwareKeystore.setPeerNickname(appContext, matchedGroupId, newGn)
+                                                                                                        appendMessage(matchedGroupId, ChatMessage("✏️ " + com.desertcomm.ui.SadaStrings.tr("قام المشرف بتغيير اسم المجموعة إلى «$newGn»", "Admin renamed the group to \"$newGn\""), isMe = false, timeText = nowTime(), uid = signedMsgUid))
+                                                }
+                                            }
+                                            return
+                                        }
+                                        if (body.startsWith("GRP_LOCK|")) {
+                                            if (GroupAdminManager.isAdmin(appContext, matchedGroupId, sender)) {
+                                                val isL = body.removePrefix("GRP_LOCK|").trim() == "1"
+                                                applyGroupLockLocal(appContext, matchedGroupId, isL)
+                                                val note = if (isL) com.desertcomm.ui.SadaStrings.tr("🔒 قفل المشرف الدردشة — الإرسال للمشرفين فقط", "🔒 Admin locked chat — admins only") else com.desertcomm.ui.SadaStrings.tr("🔓 فتح المشرف الدردشة للجميع", "🔓 Admin unlocked chat for everyone")
+                                                appendMessage(matchedGroupId, ChatMessage(note, isMe = false, timeText = nowTime(), uid = signedMsgUid))
+                                            }
+                                            return
+                                        }
+                                        if (body.startsWith("GRP_ADDED|")) {
+                                            if (GroupAdminManager.isAdmin(appContext, matchedGroupId, sender)) {
+                                                val ap = body.removePrefix("GRP_ADDED|").split("|", limit = 2)
+                                                val addedId = ap.getOrNull(0)?.trim().orEmpty(); val addedName = if (addedId.isNotEmpty()) resolveDisplayName(addedId) else ""
+                                                if (addedName.isNotBlank()) {
+                                                    appendMessage(matchedGroupId, ChatMessage("➕ " + com.desertcomm.ui.SadaStrings.tr("تمت إضافة $addedName إلى المجموعة", "$addedName was added to the group"), isMe = false, timeText = nowTime(), uid = signedMsgUid))
+                                                }
+                                            }
+                                            return
+                                        }
+                                        if (body.startsWith("REACT|")) {
+                                            val rp = body.split("|", limit = 3)
+                                            if (rp.size == 3) {
+                                                val updated = _reactions.value.toMutableMap()
+                                                if (updated.size >= 500) updated.keys.firstOrNull()?.let { updated.remove(it) }
+                                                updated["${matchedGroupId.trim().uppercase()}|${rp[1].trim()}"] = rp[2].take(8)
+                                                _reactions.value = updated
                                             }
                                             return
                                         }
@@ -725,7 +956,7 @@ object ChatRepository {
                     }
                     return
                 }
-                if (destTag == myTag || destTag == "*") {
+                if (destTag == myTag || destTag == "*" || isMyPairDayTag(appContext, destTag)) {
                 val alreadySeen = seenBundleUids.contains(bundleUid)
                 if (alreadySeen) return
                     if (true) {
@@ -737,7 +968,7 @@ object ChatRepository {
                                 if (priv != null) {
                                     runCatching {
                                         val box = Base64.decode(rawBody.removePrefix("BOX:"), Base64.NO_WRAP)
-                                        val pt = NativeBridgeV3.openFromSender(priv, box)!!; synchronized(seenBundleUids) { if (seenBundleUids.size >= 1500) seenBundleUids.clear(); seenBundleUids.add(bundleUid) }
+                                        val pt = NativeBridgeV3.openFromSender(priv, box)!!
                                         String(pt, Charsets.UTF_8)
                                     }.getOrNull()
                                 } else null
@@ -781,16 +1012,22 @@ object ChatRepository {
                                 val body = if (isV5) mParts[7] else mParts[3]
                                 val canonicalStr = if (isV5) "MSG2|v5|$sender|${mParts[3]}|${mParts[4]}|${mParts[5]}|${pubParts[0]}|$body" else "MSG|$sender|${pubParts[0]}|$body"
                                 val tsMs = mParts[5].toLongOrNull() ?: return; val nowMs = System.currentTimeMillis(); if (tsMs < nowMs - 86_400_000L || tsMs > nowMs + 600_000L) return; val signedMsgUid = mParts[4].trim(); if (!UUID_STRICT_REGEX.matches(signedMsgUid)) return; val signedDedupId = "$sender:$signedMsgUid"
-                                if (!verifyAndPinSenderKeys(appContext, sender, pubParts[0], pubParts.getOrNull(1), canonicalStr.toByteArray(Charsets.UTF_8))) return
                                 if (matchedPqTag != null && !matchedPqTag.equals(blindDestTag(sender), ignoreCase = true)) return
-                                if (_blockedPeers.value.contains(sender)) return; if (!markDeliveredOnce(appContext, signedDedupId)) return
-                                val isBoxAllowedCtrl = body == "PQ_RESET" || body.startsWith("PQ_OFFER|") || body.startsWith("PQ_ACCEPT|") || body.startsWith("ACK|") || body.startsWith("PROFILE_NAME|") || body.startsWith("GRP_ACK|")
+                                if (_blockedPeers.value.contains(sender)) return
+                                val isTrustedSender = _savedPeers.value.any { it.equals(sender, ignoreCase = true) } || _groups.value.keys.any { gid -> GroupAdminManager.loadRoster(appContext, gid)?.members?.any { it.id.equals(sender, ignoreCase = true) } == true }
+                                if (!isTrustedSender && !_conversations.value.containsKey(sender)) { val unsavedCount = _conversations.value.keys.count { cid -> cid.startsWith("DC-") && _savedPeers.value.none { it.equals(cid, ignoreCase = true) } }; if (unsavedCount >= 20) return }
+                                if (!verifyAndPinSenderKeys(appContext, sender, pubParts[0], pubParts.getOrNull(1), canonicalStr.toByteArray(Charsets.UTF_8))) return
+                                synchronized(seenBundleUids) { if (seenBundleUids.size >= 1500) { val iter = seenBundleUids.iterator(); repeat(300) { if (iter.hasNext()) { iter.next(); iter.remove() } } }; seenBundleUids.add(bundleUid) }
+                                if (!markDeliveredOnce(appContext, signedDedupId)) return
+                                if (isTrustedSender) recordPeerSeen(sender)
+                                val isBoxAllowedCtrl = body == "PQ_RESET" || body.startsWith("PQ_OFFER|") || body.startsWith("PQ_ACCEPT|")
                                 if (wasBox && pqActiveTags.contains(blindDestTag(sender)) && !isBoxAllowedCtrl) {
                                     BleManager.setStatus(com.desertcomm.ui.SadaStrings.tr("⚠️ تم رفض رسالة BOX منخفضة التشفير مع جلسة PQ نشطة", "⚠️ Rejected downgraded BOX message on active PQ session"))
                                     return
                                 }
-                                if (body == "PQ_RESET") { val dTag = blindDestTag(sender); pqActiveTags.remove(dTag); pqOfferedPeers.remove(sender); NativeBridgeV3.pqRemoveSession(dTag); HardwareKeystore.clearPqSessionState(appContext, dTag); HardwareKeystore.clearPendingPqKeys(appContext, sender); appendMessage(sender, ChatMessage(com.desertcomm.ui.SadaStrings.tr("⚠️ تم إعادة ضبط جلسة التشفير الكمي — تحقق من رقم الأمان", "⚠️ PQ session reset — verify Safety Number"), isMe = false, timeText = nowTime())); return }
+                                if (body == "PQ_RESET") { if (!isTrustedSender) return; val dTag = blindDestTag(sender); if (pqActiveTags.remove(dTag)) { pqSuspendedPeers.add(sender.uppercase()) }; pqOfferedPeers.remove(sender); NativeBridgeV3.pqRemoveSession(dTag); HardwareKeystore.clearPqSessionState(appContext, dTag); HardwareKeystore.clearPendingPqKeys(appContext, sender); appendMessage(sender, ChatMessage(com.desertcomm.ui.SadaStrings.tr("⚠️ تم إعادة ضبط جلسة التشفير الكمي — تحقق من رقم الأمان", "⚠️ PQ session reset — verify Safety Number"), isMe = false, timeText = nowTime())); return }
                                 if (body.startsWith("PQ_OFFER|")) {
+                                if (!isTrustedSender) return
                                 val offerParts = body.removePrefix("PQ_OFFER|").split("|", limit = 3)
                                 val isForce = offerParts.getOrNull(2)?.trim() == "FORCE"
                                 if (!isForce && pqOfferedPeers.contains(sender) && localId > sender) return
@@ -811,7 +1048,7 @@ object ChatRepository {
                                     }
                                     if (ct != null) {
                                         val suffix = if (isForce) "|FORCE" else ""
-                                        sendControlEnvelope(appContext, sender, "PQ_ACCEPT|" + Base64.encodeToString(ct, Base64.NO_WRAP) + suffix, SendTransportMode.LOCAL_DIRECT)
+                                        sendControlEnvelope(appContext, sender, "PQ_ACCEPT|" + Base64.encodeToString(ct, Base64.NO_WRAP) + suffix, SendTransportMode.LOCAL_DIRECT); flushPendingAfterPqReady(appContext, sender)
                                         if (isForce) { BleManager.setStatus(com.desertcomm.ui.SadaStrings.tr("🔄 تمت إعادة مزامنة التشفير (PQ) بنجاح", "🔄 PQ encryption resynced")); appendMessage(sender, ChatMessage(com.desertcomm.ui.SadaStrings.tr("⚠️ تمت إعادة تهيئة جلسة التشفير الكمي — تحقق من رقم الأمان", "⚠️ PQ session re-initialized — verify Safety Number"), isMe = false, timeText = nowTime())) }
                                     }
                                 }
@@ -839,12 +1076,13 @@ object ChatRepository {
                                     }
                                     if (ok) {
                                         HardwareKeystore.clearPendingPqKeys(appContext, sender)
+                                        flushPendingAfterPqReady(appContext, sender)
                                         if (isForce) { BleManager.setStatus(com.desertcomm.ui.SadaStrings.tr("🔄 تمت إعادة مزامنة التشفير (PQ) بنجاح", "🔄 PQ encryption resynced")); appendMessage(sender, ChatMessage(com.desertcomm.ui.SadaStrings.tr("⚠️ تمت إعادة تهيئة جلسة التشفير الكمي — تحقق من رقم الأمان", "⚠️ PQ session re-initialized — verify Safety Number"), isMe = false, timeText = nowTime())) }
                                     }
                                 }
                                 return
                             }
-                            if (body.startsWith("PROFILE_NAME|")) {
+                            if (body.startsWith("PROFILE_NAME|")) { if (!isTrustedSender) return;
                         val pname = body.removePrefix("PROFILE_NAME|").trim().take(40)
                         if (pname.isNotEmpty()) {
                             HardwareKeystore.setPeerProfileName(appContext, sender, pname)
@@ -862,7 +1100,38 @@ object ChatRepository {
                                 }
                                 if (body.startsWith("ACK|")) {
                                     val ackUid = body.removePrefix("ACK|").trim()
-                                    applyDeliveryAck(sender, ackUid); cryptoExecutor.execute { val cur = NativeBridgeV3.dtnListRelayBundles(System.currentTimeMillis()) ?: emptyArray(); var removedAny = false; cur.forEach { b -> val bp = String(b, Charsets.UTF_8).split("|", limit = 4); if (bp.getOrNull(1) == ackUid && bp.getOrNull(2) == blindDestTag(sender)) { NativeBridgeV3.dtnRemoveBundle(b); removedAny = true } }; if (removedAny) { val left = NativeBridgeV3.dtnListRelayBundles(System.currentTimeMillis()) ?: emptyArray(); HardwareKeystore.persistDtnBundles(appContext, left.toList()); _dtnQueuedCount.value = left.size } }
+                                    if (ackUid == "v6_CAP") {
+                                        val wasKnown = v6CapablePeers.contains(sender.trim().uppercase())
+                                        markPeerV6AndSyncProfile(appContext, sender)
+                                        if (!wasKnown) sendControlEnvelope(appContext, sender, "ACK|v6_CAP", SendTransportMode.LOCAL_DIRECT)
+                                        return
+                                    }
+                                    applyDeliveryAck(sender, ackUid); cryptoExecutor.execute { val cur = NativeBridgeV3.dtnListRelayBundles(System.currentTimeMillis()) ?: emptyArray(); val matchHop = msgUidToHopUid[ackUid] ?: ackUid; var removedAny = false; cur.forEach { b -> val bp = String(b, Charsets.UTF_8).split("|", limit = 4); if ((bp.getOrNull(1) == matchHop || bp.getOrNull(1) == ackUid) && (bp.getOrNull(2) == blindDestTag(sender) || bp.getOrNull(2) == pairDayTag(appContext, sender, 0L) || bp.getOrNull(2) == pairDayTag(appContext, sender, -1L))) { NativeBridgeV3.dtnRemoveBundle(b); removedAny = true } }; if (removedAny) { msgUidToHopUid.remove(ackUid); val left = NativeBridgeV3.dtnListRelayBundles(System.currentTimeMillis()) ?: emptyArray(); HardwareKeystore.persistDtnBundles(appContext, left.toList()); _dtnQueuedCount.value = left.size } }
+                                    return
+                                }
+                                if (body.startsWith("READ|")) {
+                                    markPeerV6AndSyncProfile(appContext, sender)
+                                    val uids = body.removePrefix("READ|").split(",").map { it.trim() }.filter { it.isNotEmpty() }.take(30)
+                                    applyReadReceipts(sender, uids)
+                                    return
+                                }
+                                if (body.startsWith("PRESENCE|")) {
+                                    recordPeerSeen(sender)
+                                    if (body.contains("v6")) markPeerV6AndSyncProfile(appContext, sender)
+                                    return
+                                }
+                                if (body.startsWith("PROFILE_BIO|")) { if (!isTrustedSender) return;
+                                    val pbio = body.removePrefix("PROFILE_BIO|").trim().take(120)
+                                    HardwareKeystore.setPeerBio(appContext, sender, pbio)
+                                    _peerBios.value = HardwareKeystore.getAllPeerBios(appContext)
+                                    return
+                                }
+                                if (body.startsWith("PROFILE_AVATAR|")) { if (!isTrustedSender) return;
+                                    val pav = body.removePrefix("PROFILE_AVATAR|").trim()
+                                    val avBmpCheck = if (pav.length in 32..32_000) ImageHelper.decodeBase64ToBitmap(pav) else null; if (avBmpCheck != null && avBmpCheck.width in 16..512 && avBmpCheck.height in 16..512) {
+                                        HardwareKeystore.setPeerAvatarB64(appContext, sender, pav)
+                                        _peerAvatars.value = HardwareKeystore.getAllPeerAvatars(appContext)
+                                    }
                                     return
                                 }
                                 if (body.startsWith("WEBRTC_OFFER|") || body.startsWith("WEBRTC_ANSWER|") || body.startsWith("WEBRTC_ICE|") || body.startsWith("WEBRTC_END|")) {
@@ -884,7 +1153,7 @@ object ChatRepository {
                         if (rp.size == 3) {
                             val updated = _reactions.value.toMutableMap()
                             if (updated.size >= 500) updated.keys.firstOrNull()?.let { updated.remove(it) }
-                            updated["$sender|${rp[1]}"] = rp[2].take(8)
+                            updated["${sender.trim().uppercase()}|${rp[1].trim()}"] = rp[2].take(8)
                             _reactions.value = updated
                         }
                         return
@@ -893,7 +1162,7 @@ object ChatRepository {
                         val mp = body.split("|")
                         val declBytes = mp.getOrNull(2)?.toLongOrNull() ?: Long.MAX_VALUE
                         val isSaved = _savedPeers.value.any { it.equals(sender, ignoreCase = true) }
-                        if (isSaved && mp.size >= 5 && declBytes in 1..(8L * 1024L * 1024L) && mediaExecutor.activeCount < 2 && mediaExecutor.queue.size < 4) {
+                        if (isSaved && HardwareKeystore.isTorProxyEnabled(appContext) && mp.size >= 5 && declBytes in 1..(8L * 1024L * 1024L) && mediaExecutor.activeCount < 2 && mediaExecutor.queue.size < 4) {
                             downloadMediaForMessage(appContext, signedMsgUid, mp[1], mp[3], mp[4], maxBytes = 8L * 1024L * 1024L, writePlainToDisk = false) {}
                         }
                     }
@@ -946,7 +1215,7 @@ object ChatRepository {
                                     }
                                     return
                                 }
-                                if (body.startsWith("GRP_WELCOME|")) {
+                                if (body.startsWith("GRP_WELCOME|")) { if (wasBox) return;
                                     val wp = body.split("|", limit = 4)
                                     if (wp.size == 4) {
                                         val gkBytes = runCatching { Base64.decode(wp[1].trim(), Base64.NO_WRAP) }.getOrNull()
@@ -986,13 +1255,14 @@ object ChatRepository {
                                                 _nicknames.value = HardwareKeystore.setPeerNickname(appContext, roster.groupId, roster.name)
                                                 if (admSt != null && admSt.size >= 50 && NativeBridgeV3.grpValidateSenderState(admSt, roster.epoch)) {
                                                     val stagHex = admSt.copyOfRange(8, 16).joinToString("") { "%02x".format(it) }
-                                                    if (GroupAdminManager.bindSenderTagOwner(appContext, roster.groupId, roster.epoch, stagHex, roster.adminId)) {
+                                                    val expAdmTag = HardwareKeystore.getPeerEdKey(appContext, roster.adminId)?.let { ed -> HardwareKeystore.getGroupKey(appContext, roster.groupId)?.let { gkb -> NativeBridgeV3.grpDeriveSenderTag(gkb, roster.epoch, ed) } }?.joinToString("") { "%02x".format(it) }
+                                                    if (expAdmTag != null && stagHex == expAdmTag && GroupAdminManager.bindSenderTagOwner(appContext, roster.groupId, roster.epoch, stagHex, roster.adminId)) {
                                                         HardwareKeystore.saveGroupChainState(appContext, roster.groupId, roster.epoch, stagHex, admSt)
                                                     }
                                                 }
                                                 var mySt = HardwareKeystore.loadGroupChainState(appContext, roster.groupId, roster.epoch, "SELF")
                                                 if (mySt == null) {
-                                                    mySt = NativeBridgeV3.grpInitSenderState(roster.epoch)
+                                                    mySt = initDeterministicGroupState(appContext, roster.groupId, roster.epoch)
                                                     if (mySt != null) HardwareKeystore.saveGroupChainState(appContext, roster.groupId, roster.epoch, "SELF", mySt)
                                                 }
                                                 if (mySt != null) distributeMyGroupSenderKey(appContext, roster.groupId, roster.epoch, mySt)
@@ -1003,7 +1273,7 @@ object ChatRepository {
                                     }
                                     return
                                 }
-                                if (body.startsWith("GRP_SK|")) {
+                                if (body.startsWith("GRP_SK|")) { if (wasBox) return;
                                     val sp = body.split("|", limit = 4)
                                     if (sp.size == 4) {
                                         val gid = sp[1].trim().uppercase()
@@ -1011,6 +1281,8 @@ object ChatRepository {
                                         val stBytes = runCatching { Base64.decode(sp[3].trim(), Base64.NO_WRAP) }.getOrNull()
                                         if (gid.startsWith("GRP-") && ep >= 1 && stBytes != null && stBytes.size >= 50 && NativeBridgeV3.grpValidateSenderState(stBytes, ep) && GroupAdminManager.isVerifiedMember(appContext, gid, ep, sender)) {
                                             val stagHex = stBytes.copyOfRange(8, 16).joinToString("") { "%02x".format(it) }
+                                            val expDetTag = HardwareKeystore.getPeerEdKey(appContext, sender)?.let { ed -> HardwareKeystore.getGroupKey(appContext, gid)?.let { gk -> NativeBridgeV3.grpDeriveSenderTag(gk, ep, ed) } }?.joinToString("") { "%02x".format(it) }
+                                            if (expDetTag == null || stagHex != expDetTag) return
                                             // F11: Reject sender_tag colliding with our own SELF chain
                                             val mySelfSt = HardwareKeystore.loadGroupChainState(appContext, gid, ep, "SELF")
                                             val mySelfTag = if (mySelfSt != null && mySelfSt.size >= 16) mySelfSt.copyOfRange(8, 16).joinToString("") { "%02x".format(it) } else null
@@ -1059,7 +1331,7 @@ object ChatRepository {
                                     }
                                     return
                                 }
-                                if (body.startsWith("GRP_HIST|")) {
+                                if (body.startsWith("GRP_HIST|")) { if (wasBox) return;
                                     // F6: Process Admin-shared group history cleanly into group chat (never leak raw text to 1-to-1)
                                     val hp = body.split("|", limit = 3)
                                     if (hp.size == 3) {
@@ -1075,11 +1347,11 @@ object ChatRepository {
                                                 val sharedTag = com.desertcomm.ui.SadaStrings.tr("[سجل مشارك] ", "[Shared] ")
                                                 for (i in 0 until arr.length().coerceAtMost(50)) {
                                                     val o = arr.getJSONObject(i)
-                                                    val u = o.optString("u", "")
-                                                    val t = o.optString("t", "")
+                                                    val u = o.optString("u", "").trim()
+                                                    val t = o.optString("t", "").take(4000)
                                                     val tm = o.optString("tm", nowTime())
                                                     val sId = o.optString("s", "")
-                                                    if (u.isNotBlank() && t.isNotBlank() && !existingUids.contains(u)) {
+                                                    if (UUID_STRICT_REGEX.matches(u) && t.isNotBlank() && !existingUids.contains(u)) {
                                                         val prefix = if (sId.isNotBlank()) "${resolveDisplayName(sId)}: " else ""
                                                         val display = "$sharedTag" + (if (t.startsWith(prefix)) t else "$prefix$t")
                                                         appendMessage(gid, ChatMessage(display, isMe = false, timeText = tm, uid = u))
@@ -1090,7 +1362,7 @@ object ChatRepository {
                                     }
                                     return
                                 }
-                                if (body.startsWith("PROFILE_NAME|")) {
+                                if (body.startsWith("PROFILE_NAME|")) { if (!isTrustedSender) return;
                                     val pname = body.removePrefix("PROFILE_NAME|").trim().take(40)
                                     if (pname.isNotEmpty()) {
                                         HardwareKeystore.setPeerProfileName(appContext, sender, pname)
@@ -1145,7 +1417,7 @@ object ChatRepository {
             if (uid.isNotEmpty() && destTag.isNotEmpty()) {
                 OnlineBlindRelay.publishEnvelope(destTag, env) { ok ->
                     if (ok) {
-                        _conversations.value.keys.forEach { cid -> updateMessageBadgeIfPending(cid, uid, "✓") }
+                        val uiUid = msgUidToHopUid.entries.firstOrNull { it.value == uid }?.key ?: uid; _conversations.value.keys.forEach { cid -> updateMessageBadgeIfPending(cid, uiUid, "✓") }
                         cryptoExecutor.execute {
                             NativeBridgeV3.dtnRemoveBundle(bundleBytes)
                             val left = NativeBridgeV3.dtnListRelayBundles(System.currentTimeMillis()) ?: emptyArray()
@@ -1229,6 +1501,7 @@ object ChatRepository {
         mediaExecutor.execute {
             EncryptedMediaTransfer.encryptAndUploadBytes(appContext, rawBytes, fileName) { _ ->
             }.onSuccess { res ->
+                runCatching { EncryptedMediaTransfer.stableCacheFile(appContext, tempKey, cleanName).delete() }
                 mainHandler.post {
                     val cur = _conversations.value.toMutableMap()
                     cur[chatId] = cur[chatId].orEmpty().filterNot { it.uid == uid }
@@ -1237,6 +1510,7 @@ object ChatRepository {
                     cryptoExecutor.execute { sendMessage(appContext, chatId, payload, sendMode) }
                 }
             }.onFailure { err ->
+                runCatching { EncryptedMediaTransfer.stableCacheFile(appContext, tempKey, cleanName).delete() }
                 mainHandler.post {
                     val cur = _conversations.value.toMutableMap()
                     cur[chatId] = cur[chatId].orEmpty().map { if (it.uid == uid) it.copy(statusBadge = "⚠️") else it }
@@ -1291,7 +1565,8 @@ object ChatRepository {
         sendMessage(appContext, chatId, "VOICE:$b64", sendMode)
     }
 
-    fun sendMessage(appContext: Context, chatId: String, textToSend: String, sendMode: SendTransportMode) {
+    fun sendMessage(appContext: Context, chatId: String, textToSend: String, sendMode: SendTransportMode, skipLocalAppend: Boolean = false) {
+        if (chatId.startsWith("GRP-") && isGroupLocked(appContext, chatId) && !GroupAdminManager.isAdmin(appContext, chatId, _myId.value)) { BleManager.setStatus(com.desertcomm.ui.SadaStrings.tr("المجموعة مقفلة — الإرسال للمشرف فقط", "Group locked — admins only")); return }
         val time = nowTime()
         val msgUid = UUID.randomUUID().toString()
         val initialBadge = when {
@@ -1307,7 +1582,7 @@ object ChatRepository {
         if (chatId.startsWith("GRP-") && !_groups.value.containsKey(chatId.trim().uppercase())) { BleManager.setStatus(com.desertcomm.ui.SadaStrings.tr("لم تعد عضواً في هذه المجموعة", "You are no longer a member of this group")); return }
         if (_blockedPeers.value.contains(chatId.trim().uppercase())) { BleManager.setStatus(com.desertcomm.ui.SadaStrings.tr("هذا المستخدم محظور — ألغِ الحظر أولاً للإرسال", "Contact is blocked — unblock first to send")); return }
         val isSilentSignal = textToSend.startsWith("WEBRTC_") || textToSend.startsWith("PTT_LIVE|") || textToSend.startsWith("CALL_") || textToSend.startsWith("REACT|")
-        if (!isSilentSignal) {
+        if (!isSilentSignal && !skipLocalAppend) {
             appendMessage(chatId, ChatMessage(textToSend, true, time, initialBadge, msgUid, expiresAtMs = computeExpiryMs(textToSend)))
             scheduleAutoDeleteIfExpiring(chatId, msgUid, textToSend, isMe = true)
         }
@@ -1325,8 +1600,10 @@ object ChatRepository {
                     encryptGroupMessage(appContext, chatId, groupKey, innerPayload)!!
                 }.getOrElse { BleManager.setStatus(com.desertcomm.ui.SadaStrings.tr("فشل التشفير — تم إيقاف الإرسال لحمايتك", "Encryption failed — send aborted")); return@execute }
                 recipientPub != null && pqActiveTags.contains(blindDestTag(chatId)) -> runCatching { val pkt = synchronized(pqActiveTags) { val p = NativeBridgeV3.pqRatchetEncrypt(blindDestTag(chatId), padEnvelopePayload(innerPayload).toByteArray(Charsets.UTF_8))!!; val st = NativeBridgeV3.pqExportSession(blindDestTag(chatId)) ?: error("PQ export failed"); if (!HardwareKeystore.savePqSessionState(appContext, blindDestTag(chatId), st)) error("PQ persist failed"); p }; "PQR2:" + Base64.encodeToString(pkt, Base64.NO_WRAP) }.getOrElse { BleManager.setStatus(com.desertcomm.ui.SadaStrings.tr("⚠️ تعذّر تشفير جلسة PQ — أعد المحاولة لإعادة المزامنة", "⚠️ PQ session encrypt failed — retry to resync")); return@execute }
-                recipientPub != null -> runCatching { if (OnlineBlindRelay.isOnlineConnected.value && !textToSend.startsWith("PQ_") && pqOfferedPeers.add(chatId)) { val mlk = NativeBridgeV3.pqGenerateMlkem768Keypair()?.takeIf { it.size == 2 }; val rPair = NativeBridgeV3.generateStaticKeypair()?.takeIf { it.size == 2 }; if (mlk != null && rPair != null && HardwareKeystore.savePendingPqKeys(appContext, chatId, mlk[0], rPair[0])) { sendControlEnvelope(appContext, chatId, "PQ_OFFER|" + Base64.encodeToString(mlk[1], Base64.NO_WRAP) + "|" + Base64.encodeToString(rPair[1], Base64.NO_WRAP), sendMode) } }
-                    val box = NativeBridgeV3.sealToRecipient(recipientPub, padEnvelopePayload(innerPayload).toByteArray(Charsets.UTF_8))!!
+                recipientPub != null -> runCatching { if (!textToSend.startsWith("PQ_") && pqOfferedPeers.add(chatId)) { val mlk = NativeBridgeV3.pqGenerateMlkem768Keypair()?.takeIf { it.size == 2 }; val rPair = NativeBridgeV3.generateStaticKeypair()?.takeIf { it.size == 2 }; if (mlk != null && rPair != null && HardwareKeystore.savePendingPqKeys(appContext, chatId, mlk[0], rPair[0])) { sendControlEnvelope(appContext, chatId, "PQ_OFFER|" + Base64.encodeToString(mlk[1], Base64.NO_WRAP) + "|" + Base64.encodeToString(rPair[1], Base64.NO_WRAP), sendMode) } }
+                    if (pqSuspendedPeers.contains(chatId.uppercase())) { BleManager.setStatus(com.desertcomm.ui.SadaStrings.tr("⚠️ تم تعليق الإرسال لحمايتك من خفض التشفير الكمي — أعد مزامنة PQ", "⚠️ Send paused to prevent PQ downgrade — resync PQ in Contact Info")); return@execute }
+                    if (isStrictPqMode(appContext) && !textToSend.startsWith("PQ_")) { val q = pendingStrictPqMsgs.computeIfAbsent(chatId.uppercase()) { java.util.Collections.synchronizedList(mutableListOf()) }; synchronized(q) { if (q.size >= 10) q.removeAt(0); q.add(textToSend to sendMode) }; BleManager.setStatus(com.desertcomm.ui.SadaStrings.tr("🔒 وضع PQ الصارم: بانتظار إتمام المصافحة الكمية قبل الإرسال", "🔒 Strict PQ: waiting for PQ handshake before sending")); return@execute }
+        val box = NativeBridgeV3.sealToRecipient(recipientPub, padEnvelopePayload(innerPayload).toByteArray(Charsets.UTF_8))!!
                     "BOX:" + Base64.encodeToString(box, Base64.NO_WRAP)
                 }.getOrElse { BleManager.setStatus(com.desertcomm.ui.SadaStrings.tr("فشل التشفير — تم إيقاف الإرسال لحمايتك", "Encryption failed — send aborted")); return@execute }
                 else -> {
@@ -1334,8 +1611,8 @@ object ChatRepository {
                     return@execute
                 }
             }
-            val destTag = if (chatId.startsWith("GRP-")) grpDayTag(appContext, chatId) else blindDestTag(chatId)
-            val hopUid = UUID.randomUUID().toString().take(8)
+            val destTag = when { chatId.startsWith("GRP-") -> grpDayTag(appContext, chatId); pqActiveTags.contains(blindDestTag(chatId)) -> pairDayTag(appContext, chatId, 0L); else -> blindDestTag(chatId) }
+            val hopUid = UUID.randomUUID().toString().take(8); if (msgUidToHopUid.size >= 1024) { msgUidToHopUid.clear() }; msgUidToHopUid[msgUid] = hopUid
             val dtnEnvelope = "DTN|$hopUid|$destTag|0|$encryptedBody"
             val key = bleTxKey
             val isSecure = BleManager.bleState.value == BleState.CONNECTED_SECURE && key != null
@@ -1351,7 +1628,7 @@ object ChatRepository {
                         diskExecutor.execute { HardwareKeystore.persistDtnBundles(appContext, all.toList()) }
                         _dtnQueuedCount.value = all.size
                         // محاولة اتصال BLE فورية بالهدف أو أقرب وسيط بدون انتظار 15 ثانية
-                        val peersNow = BleManager.peers.value; if (peersNow.isEmpty()) BleManager.startDiscoveryAndServer(appContext, localId)
+                        if (HardwareKeystore.isTorProxyEnabled(appContext)) return; val peersNow = BleManager.peers.value; if (peersNow.isEmpty()) BleManager.startDiscoveryAndServer(appContext, localId)
                         val direct = peersNow.firstOrNull { chatId.startsWith(it.id, ignoreCase = true) } ?: peersNow.firstOrNull()
                         if (direct != null && BleManager.bleState.value != BleState.CONNECTING) {
                             BleManager.connectToDevice(appContext, direct.device)
@@ -1408,7 +1685,9 @@ object ChatRepository {
         _groups.value.keys.forEach {
             tags.add(grpDayTag(context, it, 0L))
             tags.add(grpDayTag(context, it, -1L))
+            tags.add(grpDayTag(context, it, 1L))
         }
+        allKnownPairPeers(context).take(128).forEach { p -> tags.add(pairDayTag(context, p, 0L)); tags.add(pairDayTag(context, p, -1L)); tags.add(pairDayTag(context, p, 1L)) }
         OnlineBlindRelay.configureAndStart(
             HardwareKeystore.getRelayServerUrl(context),
             tags,
@@ -1437,23 +1716,27 @@ object ChatRepository {
         }
     }
 
+    private val groupChainLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+    private fun groupLock(gid: String): Any = groupChainLocks.computeIfAbsent(gid.trim().uppercase()) { Any() }
     private fun encryptGroupMessage(ctx: Context, groupId: String, groupKey: ByteArray, innerPayload: String): String? {
         val gid = groupId.trim().uppercase()
+        return synchronized(groupLock(gid)) {
         val epoch = HardwareKeystore.getGroupEpoch(ctx, gid)
         var prev = HardwareKeystore.loadGroupChainState(ctx, gid, epoch, "SELF")
         if (prev == null) {
-            prev = NativeBridgeV3.grpInitSenderState(epoch) ?: return null
+            prev = initDeterministicGroupState(ctx, gid, epoch) ?: return@synchronized null
             HardwareKeystore.saveGroupChainState(ctx, gid, epoch, "SELF", prev)
         }
         distributeMyGroupSenderKey(ctx, gid, epoch, prev)
-        val res = NativeBridgeV3.grpRatchetEncrypt(gid, _myId.value, groupKey, epoch, prev, innerPayload.toByteArray(Charsets.UTF_8)) ?: return null
-        if (res.size < 4) return null
+        val res = NativeBridgeV3.grpRatchetEncrypt(gid, _myId.value, groupKey, epoch, prev, innerPayload.toByteArray(Charsets.UTF_8)) ?: return@synchronized null
+        if (res.size < 4) return@synchronized null
         val stLen = ByteBuffer.wrap(res, 0, 4).int
-        if (stLen <= 0 || 4 + stLen >= res.size) return null
+        if (stLen <= 0 || 4 + stLen >= res.size) return@synchronized null
         val newState = res.copyOfRange(4, 4 + stLen)
         val pkt = res.copyOfRange(4 + stLen, res.size)
-        if (!HardwareKeystore.saveGroupChainState(ctx, gid, epoch, "SELF", newState)) return null
-        return "GRP2:" + Base64.encodeToString(pkt, Base64.NO_WRAP)
+        if (!HardwareKeystore.saveGroupChainState(ctx, gid, epoch, "SELF", newState)) return@synchronized null
+        "GRP2:" + Base64.encodeToString(pkt, Base64.NO_WRAP)
+        }
     }
 
     private fun decryptGroupMessageTentative(ctx: Context, groupId: String, groupKey: ByteArray, b64Pkt: String): Triple<String, String, ByteArray>? {
@@ -1483,7 +1766,7 @@ object ChatRepository {
         val newRoster = GroupAdminManager.createSignedRoster(priv, gid, current.name, newEpoch, current.adminId, current.members, GroupAdminManager.sha256B64(newKey)) ?: return -1
         if (!GroupAdminManager.saveRoster(context, newRoster)) return -1
         GroupAdminManager.clearSenderTagOwners(context, gid)
-        HardwareKeystore.rotateGroupKey(context, gid, newKey, newEpoch)
+        HardwareKeystore.rotateGroupKey(context, gid, newKey, newEpoch); refreshOnlineSubscriptions(context)
         distributedGrpKeys.removeIf { it.startsWith("$gid|") }
         pushGroupWelcomeToMembers(context, newRoster, newKey)
         return newEpoch
@@ -1510,7 +1793,7 @@ object ChatRepository {
             val mlk = NativeBridgeV3.pqGenerateMlkem768Keypair()?.takeIf { it.size == 2 }
             val rPair = NativeBridgeV3.generateStaticKeypair()?.takeIf { it.size == 2 }
             if (mlk != null && rPair != null && HardwareKeystore.savePendingPqKeys(context, pid, mlk[0], rPair[0])) {
-                val offer = "PQ_OFFER|" + Base64.encodeToString(mlk[1], Base64.NO_WRAP) + "|" + Base64.encodeToString(rPair[1], Base64.NO_WRAP) + "|FORCE"
+                pqSuspendedPeers.remove(pid.uppercase()); val offer = "PQ_OFFER|" + Base64.encodeToString(mlk[1], Base64.NO_WRAP) + "|" + Base64.encodeToString(rPair[1], Base64.NO_WRAP) + "|FORCE"
                 sendControlEnvelope(context, pid, offer, SendTransportMode.LOCAL_DIRECT)
             }
             OnlineBlindRelay.refreshSubscriptionsAndKeepAlive()
@@ -1599,7 +1882,7 @@ object ChatRepository {
     private fun pushGroupWelcomeToMembers(context: Context, roster: SignedGroupRoster, groupKey: ByteArray) {
         var mySt = HardwareKeystore.loadGroupChainState(context, roster.groupId, roster.epoch, "SELF")
         if (mySt == null) {
-            mySt = NativeBridgeV3.grpInitSenderState(roster.epoch) ?: return
+            mySt = initDeterministicGroupState(context, roster.groupId, roster.epoch) ?: return
             if (!HardwareKeystore.saveGroupChainState(context, roster.groupId, roster.epoch, "SELF", mySt)) return
         }
         val gkB64 = Base64.encodeToString(groupKey, Base64.NO_WRAP)
@@ -1609,6 +1892,13 @@ object ChatRepository {
         roster.members.forEach { m ->
             if (!m.id.equals(_myId.value, ignoreCase = true) && !_blockedPeers.value.contains(m.id.uppercase())) {
                 cryptoExecutor.execute {
+                    if (!pqActiveTags.contains(blindDestTag(m.id))) {
+                        val q = pendingGroupWelcomes.computeIfAbsent(m.id.uppercase()) { java.util.Collections.synchronizedList(mutableListOf()) }
+                        synchronized(q) { if (!q.contains(payload)) { if (q.size >= 10) q.removeAt(0); q.add(payload) } }
+                        if (pqOfferedPeers.add(m.id.uppercase())) { val mlk = NativeBridgeV3.pqGenerateMlkem768Keypair()?.takeIf { it.size == 2 }; val rPair = NativeBridgeV3.generateStaticKeypair()?.takeIf { it.size == 2 }; if (mlk != null && rPair != null && HardwareKeystore.savePendingPqKeys(context, m.id, mlk[0], rPair[0])) { sendControlEnvelope(context, m.id, "PQ_OFFER|" + Base64.encodeToString(mlk[1], Base64.NO_WRAP) + "|" + Base64.encodeToString(rPair[1], Base64.NO_WRAP), SendTransportMode.LOCAL_DIRECT) } }
+                        BleManager.setStatus(com.desertcomm.ui.SadaStrings.tr("جاري تأسيس جلسة PQ قبل إرسال مفتاح المجموعة إلى " + m.id, "Establishing PQ session before sending group key to " + m.id))
+                        return@execute
+                    }
                     sendControlEnvelope(context, m.id, payload, SendTransportMode.LOCAL_DIRECT)
                     // retry handled cleanly by sendControlEnvelope on !ok
                 }
@@ -1627,7 +1917,7 @@ object ChatRepository {
         _groups.value = HardwareKeystore.saveGroup(context, gid, cleanName, key)
         HardwareKeystore.rotateGroupKey(context, gid, key, 1)
         _nicknames.value = HardwareKeystore.setPeerNickname(context, gid, cleanName)
-        NativeBridgeV3.grpInitSenderState(1)?.let { HardwareKeystore.saveGroupChainState(context, gid, 1, "SELF", it) }
+        initDeterministicGroupState(context, gid, 1)?.let { HardwareKeystore.saveGroupChainState(context, gid, 1, "SELF", it) }
         refreshOnlineSubscriptions(context)
         return gid
     }
@@ -1645,9 +1935,12 @@ object ChatRepository {
         val newRoster = GroupAdminManager.createSignedRoster(priv, gid, current.name, newEpoch, current.adminId, newMembers, GroupAdminManager.sha256B64(newKey)) ?: return false
         if (!GroupAdminManager.saveRoster(context, newRoster)) return false
         GroupAdminManager.clearSenderTagOwners(context, gid)
-        HardwareKeystore.rotateGroupKey(context, gid, newKey, newEpoch)
+        HardwareKeystore.rotateGroupKey(context, gid, newKey, newEpoch); refreshOnlineSubscriptions(context)
         distributedGrpKeys.removeIf { it.startsWith("$gid|") }
         pushGroupWelcomeToMembers(context, newRoster, newKey)
+        val addedLabel = resolveDisplayName(newMem.id)
+        appendMessage(gid, ChatMessage("➕ " + com.desertcomm.ui.SadaStrings.tr("تمت إضافة $addedLabel إلى المجموعة", "$addedLabel was added to the group"), isMe = false, timeText = nowTime()))
+        mainHandler.postDelayed({ cryptoExecutor.execute { sendControlEnvelope(context, gid, "GRP_ADDED|${newMem.id}", SendTransportMode.LOCAL_DIRECT) } }, 1_200L)
         if (shareHistory) {
             val recent = (_conversations.value[gid] ?: emptyList())
                 .filter { it.expiresAtMs == 0L && !it.text.startsWith("EXP|") && !it.text.startsWith("GRP_") && !it.text.startsWith("PROFILE_NAME|") }
@@ -1681,7 +1974,7 @@ object ChatRepository {
         val newRoster = GroupAdminManager.createSignedRoster(priv, gid, current.name, newEpoch, current.adminId, remaining, GroupAdminManager.sha256B64(newKey)) ?: return false
         if (!GroupAdminManager.saveRoster(context, newRoster)) return false
         GroupAdminManager.clearSenderTagOwners(context, gid)
-        HardwareKeystore.rotateGroupKey(context, gid, newKey, newEpoch)
+        HardwareKeystore.rotateGroupKey(context, gid, newKey, newEpoch); refreshOnlineSubscriptions(context)
         distributedGrpKeys.removeIf { it.startsWith("$gid|") }
         pushGroupWelcomeToMembers(context, newRoster, newKey)
         if (notifyRemoved) sendControlEnvelope(context, memberId, "GRP_KICKED|$gid|${current.name}|$newEpoch", SendTransportMode.LOCAL_DIRECT)
@@ -1701,13 +1994,32 @@ object ChatRepository {
         currentOpenChatId = chatId
         mainHandler.post {
             val map = _unreadCounts.value.toMutableMap()
-            if (map.remove(chatId) != null) {
+            val removedKeys = map.keys.filter { it.equals(chatId, ignoreCase = true) }; removedKeys.forEach { map.remove(it) }; if (removedKeys.isNotEmpty()) {
                 _unreadCounts.value = map
             }
         }
         runCatching {
             val nm = context.getSystemService(NotificationManager::class.java)
             nm.cancel(chatId.hashCode())
+        }
+        val clean = chatId.trim().uppercase()
+        if (clean.startsWith("DC-")) {
+            sendPresenceHeartbeat(context, clean)
+            if (v6CapablePeers.contains(clean) && HardwareKeystore.isReadReceiptsEnabled(context)) {
+                val msgs = _conversations.value[chatId] ?: _conversations.value[clean] ?: emptyList()
+                val toRead = msgs.takeLast(30).filter { m ->
+                    !m.isMe &&
+                    !m.text.startsWith("VOICE:") &&
+                    !m.text.startsWith("PTT:") &&
+                    !m.text.startsWith("HDVOICE|") &&
+                    !m.text.startsWith("FILE|") &&
+                    !m.text.startsWith("VIDEO|") &&
+                    sentReadUids.add("$clean|${m.uid}")
+                }.map { it.uid }
+                if (toRead.isNotEmpty()) {
+                    sendControlEnvelope(context, clean, "READ|" + toRead.joinToString(","), SendTransportMode.LOCAL_DIRECT)
+                }
+            }
         }
     }
 
@@ -1722,10 +2034,11 @@ object ChatRepository {
     fun deleteConversation(context: Context, chatId: String) {
         mainHandler.post {
             val map = _conversations.value.toMutableMap()
+            map[chatId]?.forEach { m -> deleteMediaFilesForText(context, m.text) }
             map.remove(chatId)
             _conversations.value = map
             _savedPeers.value = HardwareKeystore.removeSavedPeer(context, chatId)
-            if (chatId.startsWith("GRP-")) _groups.value = HardwareKeystore.removeGroup(context, chatId)
+            if (chatId.startsWith("GRP-")) { _groups.value = HardwareKeystore.removeGroup(context, chatId); GroupAdminManager.removeRoster(context, chatId) }
             persistHistoryToDisk(context, map)
         }
     }
@@ -1795,7 +2108,7 @@ object ChatRepository {
         mainHandler.post {
             val map = _conversations.value.toMutableMap()
             val list = map[chatId]?.map { m ->
-                if (m.uid == msgUid) m.copy(statusBadge = "✓✓") else m
+                if (m.uid == msgUid && m.statusBadge != "✓✓R") m.copy(statusBadge = "✓✓") else m
             } ?: return@post
             map[chatId] = list
             _conversations.value = map
@@ -1831,7 +2144,7 @@ object ChatRepository {
                 groupKey != null -> runCatching {
                     encryptGroupMessage(appContext, chatId, groupKey, innerPayload)!!
                 }.getOrElse { return@execute }
-                recipientPub != null && pqActiveTags.contains(blindDestTag(chatId)) && !controlBody.startsWith("PQ_") && !controlBody.startsWith("ACK|") -> runCatching {
+                recipientPub != null && pqActiveTags.contains(blindDestTag(chatId)) && !controlBody.startsWith("PQ_") -> runCatching {
                     val pkt = synchronized(pqActiveTags) {
                         val p = NativeBridgeV3.pqRatchetEncrypt(blindDestTag(chatId), padEnvelopePayload(innerPayload).toByteArray(Charsets.UTF_8))!!
                         val st = NativeBridgeV3.pqExportSession(blindDestTag(chatId)) ?: error("PQ export failed")
@@ -1841,13 +2154,20 @@ object ChatRepository {
                     "PQR2:" + Base64.encodeToString(pkt, Base64.NO_WRAP)
                 }.getOrElse { return@execute }
                 recipientPub != null -> runCatching {
-                    val box = NativeBridgeV3.sealToRecipient(recipientPub, padEnvelopePayload(innerPayload).toByteArray(Charsets.UTF_8))!!
+                    if (controlBody.startsWith("GRP_WELCOME|") || controlBody.startsWith("GRP_SK|") || controlBody.startsWith("GRP_HIST|")) {
+                        val q = pendingGroupWelcomes.computeIfAbsent(chatId.uppercase()) { java.util.Collections.synchronizedList(mutableListOf()) }
+                        synchronized(q) { if (!q.contains(controlBody)) { if (q.size >= 16) q.removeAt(0); q.add(controlBody) } }
+                        if (pqOfferedPeers.add(chatId.uppercase())) { val mlk = NativeBridgeV3.pqGenerateMlkem768Keypair()?.takeIf { it.size == 2 }; val rPair = NativeBridgeV3.generateStaticKeypair()?.takeIf { it.size == 2 }; if (mlk != null && rPair != null && HardwareKeystore.savePendingPqKeys(appContext, chatId, mlk[0], rPair[0])) { sendControlEnvelope(appContext, chatId, "PQ_OFFER|" + Base64.encodeToString(mlk[1], Base64.NO_WRAP) + "|" + Base64.encodeToString(rPair[1], Base64.NO_WRAP), SendTransportMode.LOCAL_DIRECT) } }
+                        return@execute
+                    }
+                    if (pqSuspendedPeers.contains(chatId.uppercase())) { BleManager.setStatus(com.desertcomm.ui.SadaStrings.tr("⚠️ تم تعليق الإرسال لحمايتك من خفض التشفير الكمي — أعد مزامنة PQ", "⚠️ Send paused to prevent PQ downgrade — resync PQ in Contact Info")); return@execute }
+        val box = NativeBridgeV3.sealToRecipient(recipientPub, padEnvelopePayload(innerPayload).toByteArray(Charsets.UTF_8))!!
                     "BOX:" + Base64.encodeToString(box, Base64.NO_WRAP)
                 }.getOrElse { return@execute }
                 else -> return@execute
             }
 
-            val destTag = if (chatId.startsWith("GRP-")) grpDayTag(appContext, chatId) else blindDestTag(chatId)
+            val destTag = when { chatId.startsWith("GRP-") -> grpDayTag(appContext, chatId); pqActiveTags.contains(blindDestTag(chatId)) -> pairDayTag(appContext, chatId, 0L); else -> blindDestTag(chatId) }
             val dtnEnvelope = "DTN|${UUID.randomUUID().toString().take(8)}|$destTag|0|$encryptedBody"
             val isImportantCtrl = controlBody.startsWith("GRP_WELCOME|") || controlBody.startsWith("GRP_KICKED|") || controlBody.startsWith("GRP_SK|") || controlBody.startsWith("GRP_HIST|") || controlBody.startsWith("PQ_OFFER|") || controlBody.startsWith("PQ_ACCEPT|") || controlBody.startsWith("GRP_LEAVE|") || controlBody.startsWith("GRP_ACK|")
 
@@ -1892,11 +2212,37 @@ object ChatRepository {
     }
 
     fun savePeer(context: Context, peerId: String) {
-        _savedPeers.value = HardwareKeystore.savePeerId(context, peerId)
+        val prev = _savedPeers.value
+        val updated = HardwareKeystore.savePeerId(context, peerId)
+        _savedPeers.value = updated
+        if (updated.size != prev.size) refreshOnlineSubscriptions(context)
     }
 
     fun setNickname(context: Context, peerId: String, nickname: String) {
+        val cleanGn = nickname.trim().take(48); if (peerId.startsWith("GRP-") && cleanGn.isNotEmpty() && GroupAdminManager.isAdmin(context, peerId, _myId.value)) { HardwareKeystore.getGroupKey(context, peerId)?.let { gk -> _groups.value = HardwareKeystore.saveGroup(context, peerId, cleanGn, gk) }; sendControlEnvelope(context, peerId, "GRP_NAME|$cleanGn", SendTransportMode.LOCAL_DIRECT) }
         _nicknames.value = HardwareKeystore.setPeerNickname(context, peerId, nickname)
+    }
+
+    private val _lockedGroups = MutableStateFlow<Set<String>>(emptySet())
+    val lockedGroups: StateFlow<Set<String>> = _lockedGroups
+    private var lockedGroupsLoaded = false
+    fun isGroupLocked(context: Context, gid: String): Boolean {
+        if (!lockedGroupsLoaded) { val st = context.getSharedPreferences("desertcomm_secure_prefs", Context.MODE_PRIVATE).getStringSet("locked_groups", emptySet()) ?: emptySet(); _lockedGroups.value = st.map { it.uppercase() }.toSet(); lockedGroupsLoaded = true }
+        return _lockedGroups.value.contains(gid.trim().uppercase())
+    }
+    private fun applyGroupLockLocal(context: Context, gid: String, locked: Boolean) {
+        isGroupLocked(context, gid)
+        val key = gid.trim().uppercase()
+        val next = if (locked) _lockedGroups.value + key else _lockedGroups.value - key
+        _lockedGroups.value = next
+        context.getSharedPreferences("desertcomm_secure_prefs", Context.MODE_PRIVATE).edit().putStringSet("locked_groups", next).apply()
+    }
+    fun setGroupLocked(context: Context, gid: String, locked: Boolean) {
+        if (!gid.startsWith("GRP-") || !GroupAdminManager.isAdmin(context, gid, _myId.value)) return
+        applyGroupLockLocal(context, gid, locked)
+        sendControlEnvelope(context, gid, "GRP_LOCK|" + (if (locked) "1" else "0"), SendTransportMode.LOCAL_DIRECT)
+        val note = if (locked) com.desertcomm.ui.SadaStrings.tr("🔒 قفلت الدردشة — الإرسال للمشرفين فقط", "🔒 You locked chat — admins only") else com.desertcomm.ui.SadaStrings.tr("🔓 فتحت الدردشة للجميع", "🔓 You unlocked chat for everyone")
+        appendMessage(gid, ChatMessage(note, isMe = false, timeText = nowTime()))
     }
 
     private fun appendMessage(chatId: String, msg: ChatMessage) {
@@ -1904,7 +2250,7 @@ object ChatRepository {
         mainHandler.post {
             val map = _conversations.value.toMutableMap()
             map[chatId] = (map[chatId] ?: emptyList()) + msg
-            if (!msg.isMe && (!isUiInForeground || currentOpenChatId != chatId)) {
+            if (!msg.isMe && (!isUiInForeground || !currentOpenChatId.equals(chatId, ignoreCase = true))) {
                 val uMap = _unreadCounts.value.toMutableMap()
                 uMap[chatId] = (uMap[chatId] ?: 0) + 1
                 _unreadCounts.value = uMap
@@ -1995,7 +2341,7 @@ object ChatRepository {
             val nm = context.getSystemService(NotificationManager::class.java)
             val ch = NotificationChannel(
                 MSG_CHANNEL_ID,
-                "رسائل DesertComm الواردة",
+                "رسائل فارلو • Farlo Messages",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 enableVibration(true)
@@ -2023,9 +2369,11 @@ object ChatRepository {
             Notification.Builder(context)
         }
         val locked = HardwareKeystore.isAppLockEnabled(context)
+        val cleanBody = when { body.contains("HDIMG|") || body.contains("IMG:") -> "📷 صورة مشفّرة"; body.contains("HDVOICE|") || body.contains("VOICE:") -> "🎤 رسالة صوتية"; body.contains("VIDEO|") -> "🎬 فيديو"; body.contains("FILE|") -> "📎 ملف مرفق"; body.contains("CONTACT|") -> "👤 جهة اتصال"; else -> body.take(160) }
         val notif = builder
             .setContentTitle(if (locked) "فارلو • Farlo" else title)
-            .setContentText(if (locked) "رسالة جديدة مشفّرة" else body)
+            .setContentText(if (locked) "رسالة جديدة مشفّرة" else cleanBody)
+            .setDefaults(Notification.DEFAULT_ALL)
             .setVisibility(if (locked) Notification.VISIBILITY_PRIVATE else Notification.VISIBILITY_PUBLIC)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
             .setAutoCancel(true)

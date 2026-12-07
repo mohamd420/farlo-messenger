@@ -29,17 +29,17 @@ object OnlineBlindRelay {
     private const val TAG = "SadaMultiRelay"
     private const val NOSTR_KIND = 1059
 
-    private val defaultNostrRelays = mutableListOf(
+    private val defaultNostrRelays = java.util.concurrent.CopyOnWriteArrayList(listOf(
         "wss://nostr.data.haus",
         "wss://relay.primal.net",
         "wss://relay.snort.social",
         "wss://relay.nostr.wirednet.jp",
         "wss://nostr.bitcoiner.social"
-    )
+    ))
 
     private fun buildClient(useTor: Boolean, port: Int = 9050): OkHttpClient = OkHttpClient.Builder()
         .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
-        .pingInterval(45, TimeUnit.SECONDS)
+        .pingInterval(45, TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false)
         .connectTimeout(if (useTor) 20 else 6, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.SECONDS)
         .apply {
@@ -88,7 +88,6 @@ object OnlineBlindRelay {
 
     private val nostrSockets = ConcurrentHashMap<String, WebSocket>()
     private val nostrConnected = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
-    private val seenEnvelopeIds = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
     private val relayBackoffSec = ConcurrentHashMap<String, Long>()
     private val relayFirstOpenDone = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
     @Volatile private var lastConnectedCbMs: Long = 0L
@@ -142,12 +141,17 @@ object OnlineBlindRelay {
     }
 
     fun configureAndStart(serverUrl: String, destTags: List<String>, isEnabled: Boolean) {
-        baseUrl = serverUrl.trim().trimEnd('/').ifEmpty { "https://ntfy.sh" }
-        subscribedTopics = destTags.distinct().map { topicForTag(it) }
+        val newBase = serverUrl.trim().trimEnd('/').ifEmpty { "https://ntfy.sh" }
+        val newTopics = destTags.distinct().map { topicForTag(it) }
+        val baseChanged = newBase != baseUrl
+        val topicsChanged = newTopics != subscribedTopics
+        baseUrl = newBase
+        subscribedTopics = newTopics
         enabled = isEnabled
         networkAvailable = true
-        if (!enabled || subscribedTopics.isEmpty()) {
-            stop()
+        if (!enabled || subscribedTopics.isEmpty()) { stop(); return }
+        if (!baseChanged && nostrConnected.isNotEmpty()) {
+            if (topicsChanged) refreshSubscriptionsAndKeepAlive(force = true)
             return
         }
         connectAllNostrRelays()
@@ -309,7 +313,9 @@ object OnlineBlindRelay {
                                 }
                             }
                             if (!matchedTarget) return
-                            if (!com.desertcomm.core.NativeBridgeV3.verifyNostrEventK256(evId, evPub, evCreated, 1059, evTags, content, evSig)) return
+                            if (seenNostrEventIds.containsKey(evId)) return
+                if (!com.desertcomm.core.NativeBridgeV3.verifyNostrEventK256(evId, evPub, evCreated, 1059, evTags, content, evSig)) return
+                if (!allowNostrEvent(evId, evPub)) return
                             lastEventSeenSec = System.currentTimeMillis() / 1000L; deliverPayload(content)
                         } else if (arr.length() >= 3 && kindTag == "OK") {
                             val evId = arr.optString(1)
@@ -394,7 +400,7 @@ object OnlineBlindRelay {
                 runCatching {
                     val obj = JSONObject(text)
                     if (obj.optString("event") == "message") {
-                        deliverPayload(obj.optString("message", ""))
+                        deliverPayload(obj.optString("message", ""), allowChunks = true)
                     }
                 }
             }
@@ -418,7 +424,28 @@ object OnlineBlindRelay {
         })
     }
 
-    private fun deliverPayload(msg: String) {
+    private val chunkTimestamps = mutableMapOf<String, Long>()
+    private val seenNostrEventIds = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val pubkeyRateWindow = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Int>>()
+    @Volatile private var globalRateWinMs = 0L
+    @Volatile private var globalRateCnt = 0
+    private fun allowNostrEvent(evId: String, evPub: String): Boolean {
+        val now = System.currentTimeMillis()
+        if (seenNostrEventIds.size >= 4096) { seenNostrEventIds.entries.removeIf { now - it.value > 600_000L }; if (seenNostrEventIds.size >= 4096) seenNostrEventIds.keys.take(512).forEach { seenNostrEventIds.remove(it) } }
+        if (seenNostrEventIds.putIfAbsent(evId, now) != null) return false
+        synchronized(pubkeyRateWindow) {
+            if (now - globalRateWinMs > 10_000L) { globalRateWinMs = now; globalRateCnt = 0 }
+            if (globalRateCnt >= 400) return false
+            globalRateCnt++
+            if (pubkeyRateWindow.size >= 1024) { pubkeyRateWindow.entries.removeIf { now - it.value.first > 20_000L } }
+            val prev = pubkeyRateWindow[evPub]
+            val next = if (prev == null || now - prev.first > 10_000L) now to 1 else prev.first to (prev.second + 1)
+            pubkeyRateWindow[evPub] = next
+            if (next.second > 20) return false
+        }
+        return true
+    }
+    private fun deliverPayload(msg: String, allowChunks: Boolean = false) {
         when {
             msg.startsWith("DTN|") -> {
                 val msgUid = NostrCrypto.sha256Hex(msg)
@@ -426,11 +453,11 @@ object OnlineBlindRelay {
                 val prev = recentEnvelopeMs[msgUid]
                 if (prev == null || now - prev > 15_000L) {
                     recentEnvelopeMs[msgUid] = now
-                    if (recentEnvelopeMs.size > 1500) recentEnvelopeMs.clear()
+                    if (recentEnvelopeMs.size > 1500) { val cut = now - 30_000L; recentEnvelopeMs.entries.removeIf { it.value < cut }; if (recentEnvelopeMs.size > 1500) recentEnvelopeMs.keys.take(300).forEach { recentEnvelopeMs.remove(it) } }
                     onEnvelopeReceived?.invoke(msg)
                 }
             }
-            msg.startsWith("CHK|") -> handleIncomingChunk(msg)
+            msg.startsWith("CHK|") -> if (allowChunks) handleIncomingChunk(msg)
         }
     }
 
@@ -443,17 +470,21 @@ object OnlineBlindRelay {
         val part = p[4]
         val partBytes = part.toByteArray(Charsets.UTF_8).size
         if (cid.length !in 1..64 || total !in 1..64 || idx !in 0 until total || partBytes > 16_384) return
+        val nowChk = System.currentTimeMillis()
         val assembled = synchronized(chunkBuffer) {
-            if (!chunkBuffer.containsKey(cid) && chunkBuffer.size >= 16) {
-                chunkBuffer.keys.firstOrNull()?.let { chunkBuffer.remove(it) }
+            val expired = chunkTimestamps.entries.filter { nowChk - it.value > 45_000L }.map { it.key }
+            expired.forEach { chunkBuffer.remove(it); chunkTimestamps.remove(it) }
+            if (!chunkBuffer.containsKey(cid) && chunkBuffer.size >= 64) {
+                chunkBuffer.keys.firstOrNull()?.let { chunkBuffer.remove(it); chunkTimestamps.remove(it) }
             }
+            chunkTimestamps[cid] = nowChk
             val map = chunkBuffer.getOrPut(cid) { mutableMapOf() }
             val curBytes = map.values.sumOf { it.toByteArray(Charsets.UTF_8).size } - (map[idx]?.toByteArray(Charsets.UTF_8)?.size ?: 0)
             if (curBytes + partBytes > 262_144) return@synchronized null
             map[idx] = part
             if (map.size == total) {
                 val full = (0 until total).joinToString("") { map[it] ?: "" }
-                chunkBuffer.remove(cid)
+                chunkBuffer.remove(cid); chunkTimestamps.remove(cid)
                 if (full.toByteArray(Charsets.UTF_8).size <= 262_144) full else null
             } else null
         }

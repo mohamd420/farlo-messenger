@@ -102,6 +102,7 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_sealRaptorQ(
         Ok(b) => b,
         Err(e) => { throw(&mut env, &format!("plaintext error: {e}")); return std::ptr::null_mut(); }
     };
+    if pt_bytes.len() > 2 * 1024 * 1024 { throw(&mut env, "payload > 2MB"); return std::ptr::null_mut(); }
     let key_bytes = zeroize::Zeroizing::new(key_bytes);
     let mut k32 = zeroize::Zeroizing::new([0u8; 32]);
     k32.copy_from_slice(&key_bytes);
@@ -118,7 +119,7 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_sealRaptorQ(
     framed.extend_from_slice(&nonce);
     framed.extend_from_slice(&ct);
 
-    let (cfg, pkts) = fec_interleaver::raptorq_encode(&framed, 256, 4);
+    let (cfg, pkts) = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| fec_interleaver::raptorq_encode(&framed, 256, 4))) { Ok(r) => r, Err(_) => { throw(&mut env, "RaptorQ encode panic"); return std::ptr::null_mut(); } };
     let cfg_bytes = cfg.serialize();
 
     let byte_class = match env.find_class("[B") {
@@ -223,8 +224,7 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_encodeSubNoise8Fs
         Ok(b) => b,
         Err(e) => { throw(&mut env, &format!("payload error: {e}")); return std::ptr::null_mut(); }
     };
-    let syms = dsp_modem::sub_noise_8fsk::encode_8fsk_frame(&data);
-    let pcm = dsp_modem::sub_noise_8fsk::synthesize_8fsk_pcm(&syms, base_freq_hz, sample_rate.max(8000) as u32);
+    if data.is_empty() || data.len() > 4096 { throw(&mut env, "8-FSK bounds"); return std::ptr::null_mut(); }; let pcm = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| { let syms = dsp_modem::sub_noise_8fsk::encode_8fsk_frame(&data); dsp_modem::sub_noise_8fsk::synthesize_8fsk_pcm(&syms, base_freq_hz, sample_rate.max(8000) as u32) })) { Ok(p) => p, Err(_) => { throw(&mut env, "8-FSK panic"); return std::ptr::null_mut(); } };
     let out = match env.new_short_array(pcm.len() as i32) {
         Ok(a) => a,
         Err(e) => { throw(&mut env, &format!("new_short_array: {e}")); return std::ptr::null_mut(); }
@@ -516,12 +516,11 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_decodeSubNoise8Fs
         Ok(l) if l > 0 => l as usize,
         _ => return std::ptr::null_mut(),
     };
-    let mut pcm = vec![0i16; len];
+    if len > 480_000 || expected_bytes <= 0 || expected_bytes > 256 { return std::ptr::null_mut(); }; let mut pcm = vec![0i16; len];
     if env.get_short_array_region(&jarr, 0, &mut pcm).is_err() {
         return std::ptr::null_mut();
     }
-    let syms = dsp_modem::sub_noise_8fsk::demodulate_8fsk_pcm(&pcm, base_freq_hz, sample_rate.max(8000) as u32);
-    match dsp_modem::sub_noise_8fsk::decode_8fsk_frame(&syms, expected_bytes.max(1) as usize) {
+    let decoded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| { let syms = dsp_modem::sub_noise_8fsk::demodulate_8fsk_pcm(&pcm, base_freq_hz, sample_rate.max(8000) as u32); dsp_modem::sub_noise_8fsk::decode_8fsk_frame(&syms, expected_bytes as usize) })).ok().flatten(); match decoded {
         Some(bytes) => env.byte_array_from_slice(&bytes).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut()),
         None => std::ptr::null_mut(),
     }
@@ -563,6 +562,7 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_signSenderPayload
 pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_verifySenderPayload(
     env: JNIEnv,
     _this: JObject,
+    expected_vk: JByteArray,
     sig_bundle: JByteArray,
     payload: JByteArray,
 ) -> jni::sys::jboolean {
@@ -575,11 +575,36 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_verifySenderPaylo
         Ok(b) => b,
         Err(_) => return 0,
     };
+    let exp = match env.convert_byte_array(&expected_vk) { Ok(b) if b.len() == 32 => b, _ => return 0 };
     let vk_bytes: [u8; 32] = match bundle[0..32].try_into() { Ok(a) => a, Err(_) => return 0 };
+    let mut diff = 0u8; for i in 0..32 { diff |= vk_bytes[i] ^ exp[i]; } if diff != 0 { return 0; }
     let sig_bytes: [u8; 64] = match bundle[32..96].try_into() { Ok(a) => a, Err(_) => return 0 };
     let vk = match VerifyingKey::from_bytes(&vk_bytes) { Ok(v) => v, Err(_) => return 0 };
     let sig = Signature::from_bytes(&sig_bytes);
     if vk.verify_strict(&msg, &sig).is_ok() { 1 } else { 0 }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_grpDeriveSenderTag(env: JNIEnv, _this: JObject, group_key: JByteArray, epoch: jni::sys::jint, sender_ed_pub: JByteArray) -> jni::sys::jbyteArray {
+    let gk = match jni_bytes32(&env, &group_key) { Some(b) => b, None => return std::ptr::null_mut() };
+    let ed = match jni_bytes32(&env, &sender_ed_pub) { Some(b) => b, None => return std::ptr::null_mut() };
+    if epoch <= 0 { return std::ptr::null_mut(); }
+    let tag = blind_crypto::group_ratchet::derive_deterministic_sender_tag(&gk, epoch as u32, &ed);
+    env.byte_array_from_slice(&tag).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_derivePairDayTag(env: JNIEnv, _this: JObject, my_priv: JByteArray, peer_pub: JByteArray, utc_day: jni::sys::jlong) -> jni::sys::jstring {
+    let sk_b = match jni_bytes32(&env, &my_priv) { Some(b) => zeroize::Zeroizing::new(b), None => return std::ptr::null_mut() };
+    let pk_b = match jni_bytes32(&env, &peer_pub) { Some(b) => b, None => return std::ptr::null_mut() };
+    let sk = x25519_dalek::StaticSecret::from(*sk_b);
+    let dh = sk.diffie_hellman(&x25519_dalek::PublicKey::from(pk_b));
+    if !dh.was_contributory() { return std::ptr::null_mut(); }
+    let mut h = blake3::Hasher::new_derive_key("farlo-v6-pair-day-tag");
+    h.update(dh.as_bytes()); h.update(&utc_day.to_be_bytes());
+    let out = h.finalize();
+    let hex: String = out.as_bytes()[..8].iter().map(|b| format!("{:02X}", b)).collect();
+    env.new_string(&hex).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
 }
 
 fn farlo_json_esc(s: &str) -> String {
@@ -648,7 +673,11 @@ static PQ_SESSIONS: once_cell::sync::Lazy<std::sync::Mutex<std::collections::Has
     once_cell::sync::Lazy::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
 
 fn jni_bytes32(env: &JNIEnv, arr: &JByteArray) -> Option<[u8; 32]> {
-    env.convert_byte_array(arr).ok()?.try_into().ok()
+    let v = zeroize::Zeroizing::new(env.convert_byte_array(arr).ok()?);
+    if v.len() != 32 { return None; }
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&v);
+    Some(out)
 }
 
 #[unsafe(no_mangle)]
@@ -867,11 +896,11 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_pqRemoveSession(
     peer_id: JString,
 ) -> jboolean {
     let Ok(pid): Result<String, _> = env.get_string(&peer_id).map(|s| s.into()) else { return 0; };
-    let removed = PQ_SESSIONS.lock().ok().map(|mut map| map.remove(&pid).is_some()).unwrap_or(false);
+    if let Ok(mut lru) = PQ_SESSION_LRU.lock() { lru.retain(|k| k != &pid); }; let removed = PQ_SESSIONS.lock().ok().map(|mut map| map.remove(&pid).is_some()).unwrap_or(false);
     if removed { 1 } else { 0 }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_grpRatchetEncrypt<'local>(
     mut env: jni::JNIEnv<'local>,
     _class: jni::objects::JClass<'local>,
@@ -913,7 +942,7 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_grpRatchetEncrypt
     env.byte_array_from_slice(&out).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_grpRatchetDecrypt<'local>(
     mut env: jni::JNIEnv<'local>,
     _class: jni::objects::JClass<'local>,
@@ -945,7 +974,7 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_grpRatchetDecrypt
     env.byte_array_from_slice(&out).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_grpValidateSenderState<'local>(
     env: jni::JNIEnv<'local>,
     _class: jni::objects::JClass<'local>,
@@ -961,7 +990,7 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_grpValidateSender
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_grpPeekSenderTag<'local>(
     mut env: jni::JNIEnv<'local>,
     _class: jni::objects::JClass<'local>,
@@ -980,7 +1009,7 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_grpPeekSenderTag<
     env.byte_array_from_slice(&stag).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_grpInitSenderState<'local>(
     mut env: jni::JNIEnv<'local>,
     _class: jni::objects::JClass<'local>,

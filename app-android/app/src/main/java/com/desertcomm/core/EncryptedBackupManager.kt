@@ -19,7 +19,7 @@ object EncryptedBackupManager {
     private const val PREFS_NAME = "desertcomm_secure_prefs"
 
     private fun deriveKey(password: String, salt: ByteArray): ByteArray {
-        val spec = PBEKeySpec(password.toCharArray(), salt, 210_000, 256)
+        val spec = PBEKeySpec(password.toCharArray(), salt, 600_000, 256)
         return try { SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded } finally { spec.clearPassword() }
     }
 
@@ -92,9 +92,7 @@ object EncryptedBackupManager {
         val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
         val fileName = "Sada_Backup_$stamp.sadaenc"
         val tmp = File(context.cacheDir, fileName)
-        tmp.writeText(payload, Charsets.UTF_8)
-        MediaActionsHelper.saveToDownloads(context, tmp, fileName)
-        tmp.delete()
+        try { tmp.writeText(payload, Charsets.UTF_8); MediaActionsHelper.saveToDownloads(context, tmp, fileName) } finally { runCatching { tmp.delete() } }
         fileName
     }
 
@@ -134,8 +132,8 @@ object EncryptedBackupManager {
 
         val allowedStrings = setOf("my_display_name", "app_lang_override")
         val allowedBooleans = setOf("ui_dark_mode", "notif_muted", "online_relay_enabled", "tor_proxy_enabled", "screen_security_enabled")
-        val allowedSets = setOf("saved_peer_ids", "saved_groups", "peer_nicknames", "blocked_peers", "verified_peers_v1", "hidden_chats_v1")
-        fun isAllowedStrKey(k: String): Boolean = allowedStrings.contains(k) || k.startsWith("pub_DC-") || k.startsWith("grp_key_GRP-") || k.startsWith("verified_fp_DC-")
+        val allowedSets = setOf("saved_peer_ids", "saved_groups", "peer_nicknames", "blocked_peers", "hidden_chats_v1")
+        fun isAllowedStrKey(k: String): Boolean = allowedStrings.contains(k) || k.startsWith("pub_DC-") || k.startsWith("grp_key_GRP-")
 
         bundle.optJSONObject("strings")?.let { obj ->
             obj.keys().forEach { k ->
@@ -143,13 +141,6 @@ object EncryptedBackupManager {
                 if (!isAllowedStrKey(k) || v.length > 16384) return@forEach
                 val prefsNow = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 when {
-                    k.startsWith("verified_fp_DC-") -> {
-                        val idPart = k.removePrefix("verified_fp_")
-                        if (Regex("^DC-[0-9A-F]{32}$").matches(idPart) && Regex("^\\d{5}(  \\d{5}){5}$").matches(v)) {
-                            editor.putString(k, v)
-                            restoredItems++
-                        }
-                    }
                     k.startsWith("pub_DC-") -> {
                         val idPart = k.removePrefix("pub_")
                         val pkBytes = runCatching { Base64.decode(v, Base64.NO_WRAP) }.getOrNull()
@@ -207,10 +198,10 @@ object EncryptedBackupManager {
             obj.keys().forEach { k ->
                 if (allowedSets.contains(k)) {
                     val arr = obj.getJSONArray(k)
-                    val set = mutableSetOf<String>()
+                    val set = (context.getSharedPreferences("desertcomm_secure_prefs", Context.MODE_PRIVATE).getStringSet(k, emptySet()) ?: emptySet()).toMutableSet()
                     val cap = arr.length().coerceAtMost(500)
                     for (i in 0 until cap) set.add(arr.getString(i).take(512))
-                    editor.putStringSet(k, set)
+                    val finalSet = if (k == "saved_groups") set.filter { g -> val gid = g.substringBefore("=").trim().uppercase(); HardwareKeystore.getGroupKey(context, gid) != null }.toSet() else set; editor.putStringSet(k, finalSet)
                     restoredItems++
                 }
             }

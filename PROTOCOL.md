@@ -1,39 +1,30 @@
-# Farlo Messenger — Protocol Specification (v5.1.0)
+# Farlo Messenger Protocol Specification (v6.0.0)
 
-This document specifies the cryptographic and transport protocol implemented in **Farlo v5.1.0** (`desertcomm-v3` Rust core + `app-android` Kotlin client). It describes only mechanisms that are actively compiled, wired, and verified in this repository, and explicitly notes current scope limits.
+## 1. Identity Model
+- Self-certifying 128-bit identity (DC-<32 hex>) derived from BLAKE3(Ed25519_pub || X25519_pub) with no central server or phone number.
+- All MSG2|v5 payloads are signed with Ed25519 and verified via constant-time expected_vk pinning + verify_strict inside Rust (desertcomm-ffi).
 
-## 1. Identity & Key Binding
-- **Static Keys**: Persistent `X25519` static keypair + domain-separated `Ed25519` signing keypair (`farlo-v48-ed25519-sender-auth`).
-- **128-Bit Identity (`DC-`)**: `ID = "DC-" + HEX_UPPER(BLAKE3_derive("farlo-v5-identity-128", ed25519_vk || x25519_pub)[0..16])` (35 chars).
-- **Contact Exchange & Pinning**: UTF-8 QR codes (camera scan, shareable PNG card, or gallery import) carry `DC-{32hex}:{X25519_b64}.{Ed25519_b64}`. Keys not hashing to the claimed ID or conflicting with pinned keys are rejected. Direct camera scans auto-verify the contact.
-- **Safety Numbers**: 30-digit fingerprints (50 rounds `SHA-256`) over canonical `(ID, X25519, Ed25519)` for 1-to-1 chats, and over `(groupId, epoch, groupHdrKey)` for groups.
+## 2. Hybrid Post-Quantum 1-to-1 Session (PQR2:)
+- Handshake combines ML-KEM-768 + X25519 with was_contributory() checks and full transcript binding (farlo-v6-pq-hybrid-root over x_ss || pq_ss || init_x || resp_x || peer_ek || ct).
+- Ratchet uses Header-Encrypted Double Ratchet (12-byte nonce + 40-byte encrypted header + ChaCha20-Poly1305 AEAD), atomic Verify-Before-Commit (trial.clone()), and Zeroizing key hygiene.
+- Optional Strict PQ Mode queues initial 1-to-1 messages until PQ_ACCEPT completes instead of falling back to BOX:.
 
-## 2. Canonical Message Authentication & Disappearing Messages (`MSG2|v5`)
-- Every 1-to-1 and group payload is wrapped in `MSG2|v5|{senderId}|{scopeId}|{msgUid}|{timestampMs}|{x25519_b64}.{ed25519_sig_b64}|{body}`.
-- Receivers verify the `Ed25519` signature, enforce 128-bit ID binding, reject timestamps outside `[-24h, +10m]`, deduplicate `(senderId:msgUid)` in a persistent ordered FIFO ring (`2,000` entries), and reject any incoming message colliding with an existing conversation `uid`.
-- **Disappearing Messages**: `expiresAtMs` and `uid` are persisted in encrypted history and swept on startup; local expiry deletion binds both `uid` and message direction (`isMe`) and unwraps `EXP|` and group sender prefixes before deleting media vault files.
+## 3. Metadata-Resistant Routing (pairDayTag & grpDayTag)
+- 1-to-1 Pairwise Daily Tags: Once a PQ session is active, 1-to-1 envelopes route via BLAKE3("farlo-v6-pair-day-tag" || X25519(myPriv, peerPub) || utc_day)[0..8] with a +-1 day receive window. Static blindDestTag is used only for initial introduction.
+- Group Daily Tags: Groups rotate #p tags daily via SHA-256("GRP-DAY|" || gid || utc_day || group_key)[0..8].
+- Envelope Padding: PAD| buckets span 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536 bytes (retaining 1024 for 1400B UDP MTU).
 
-## 3. 1-to-1 Hybrid Post-Quantum Double Ratchet (`PQR2:`)
-- `ML-KEM-768 + X25519` handshake (`PQ_OFFER` / `PQ_ACCEPT`) with dedicated ephemeral `X25519` ratchet key.
-- 36-byte ratchet header encrypted via `BLAKE3` XOF (`hdr_key || nonce[12]`) and bound as `ChaCha20-Poly1305` `AAD`; zero cleartext sender tags on the wire (`pqRatchetDecryptAny`).
-- Bounded skip cache (`MAX_SKIP = 64`, `MAX_JUMP = 512`), synchronous persistence before send, and no automatic broadcast `PQ_OFFER` on undecryptable packets.
+## 4. Authenticated Groups (GRP2:)
+- Membership and admin authority are enforced via Ed25519-signed SignedGroupRoster bound to epoch and SHA-256(group_key).
+- Each member 8-byte sender_tag is derived deterministically from BLAKE3("farlo-v6-group-sender-tag" || group_key || epoch || sender_ed_pub)[0..8] to prevent Sender-Tag Squatting.
+- GRP_WELCOME|, GRP_SK|, and GRP_HIST| are strictly restricted to PQR2: on both send and receive (never accepted over BOX:).
+- Group chain encrypt/decrypt operations are serialized per group via groupLock(gid).
 
-## 4. Group E2EE (Paused in v5.1.0 pending Admin-signed OpenMLS in v5.1)
-- Every group has an immutable dminId who signs canonical GRP-ROSTER-V51 membership lists carrying verified (memberId, X25519, Ed25519) tuples. GRP_SK| distribution and GRP_SK_REQ| replies are strictly gated to verified roster members over PQR2:, each sender_tag is bound to its authenticated owner (stag -> senderId), and Admin Add/Kick rotates to epoch + 1 isolating removed members.
-- Local encrypted chat history uses structured JSON_V5| format and strict UUID validation on incoming msgUid (R3).
+## 5. Off-Grid & Tor Transport Security
+- BLE L2CAP: 15-minute rotating FARLO-* beacons, 168-byte signed X25519 + Ed25519 handshake, 5-second timeout, and MAC failure cooldown.
+- Tor Isolation: Fail-closed applyTorNoLeakSocks (zero local DNS leaks) disables WebRTC, WISP LAN, and active BLE peer links; HDIMG|/HDVOICE| auto-download is disabled outside Tor.
 
-### Legacy Group Ratchet Notes (`GRP2:`)
-- **Per-Sender Random Chain Keys**: Each sender initializes a random 32-byte `chain_key` and random 8-byte `sender_tag` (`OsRng`) per `(groupId, epoch)` — NOT derived from the stored group header key. Each message advances `chain_key` via `BLAKE3` and immediately zeroizes the previous key (Forward Secrecy).
-- **1-to-1 Distribution & Late Joiners**: Current sender-key snapshots `(epoch, counter, sender_tag, current_ck)` are distributed over 1-to-1 E2EE channels (`GRP_SK|` / `GRP_SK_REQ|`), allowing late joiners (even after 1,000+ messages) to decrypt new messages without decrypting past ones.
-- **Encrypted Header & Verify-Before-Commit**: `(counter || sender_tag)` is encrypted using a `BLAKE3` mask keyed by `(groupHdrKey, groupId, epoch, nonce)` and bound as `AAD`. Receiver chain state is committed ONLY AFTER `MSG2|v5` `Ed25519` signature verification passes.
-- **Current Scope Limit**: Group membership management is currently QR-invite + manual Epoch rotation (full authenticated membership / `OpenMLS` is planned for `v5.1`).
-
-## 5. Transport & Off-Grid Layer
-- **Global Online (Nostr `kind 1059`) & Fail-Closed Tor**: When Tor is required and not ready, all outbound network calls (both WebSocket relays and `postRaw` HTTP) are blocked.
-- **Signed BLE L2CAP & Blind-Hop DTN**:
-  - 15-byte BLE advertising beacon (`DC-{8hex}|{PSM}`) and shard reassembly sorted by `shardIdx`.
-  - 160-byte `Ed25519`-signed BLE handshake (`BLE-HS-V5|`) binding `ephPub`, `staticXPub`, peer ephemeral key, derived 128-bit ID, advertised beacon prefix, and pinned peer keys.
-  - `BlindDtnStore::remove_exact_payload` removes a single bundle on signed `ACK` without refreshing remaining bundles' 24h TTLs; BLE peer retries use a 60-second cooldown.
-
-## 6. Local Device Protections & Tests
-- 100% open-source Rust (`libdesertcomm_v3.so`), `FLAG_SECURE` enabled by default (toggleable in Settings), legacy unencrypted `filesDir/farlo_media` wiped on startup, and `cargo test -p blind-crypto -p dtn-router` verifies PQ ratchet, group forward secrecy, 1,000-message late joiner, and epoch isolation.
+## 6. Documented Trade-Offs & v6.1 Roadmap
+- Non-Repudiation (No Cryptographic Deniability): Signing MSG2|v5 with static Ed25519 prioritizes verifiable sender authenticity across untrusted offline DTN/mesh relays over deniability.
+- First-Contact BLE (TOFU): Initial BLE links with unpinned peers use Trust-On-First-Use until verified out-of-band via QR / Safety Number.
+- Planned for v6.1+: Periodic ML-KEM-768 re-encapsulation (PQ PCS), PQR3: 4-byte rotating session hint (O(1) lookup), and SQLCipher local metadata database.

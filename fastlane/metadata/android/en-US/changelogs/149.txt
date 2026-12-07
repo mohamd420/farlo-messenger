@@ -1,0 +1,1 @@
+Farlo v6.0.0: Midnight Emerald UI overhaul, 3-state receipts, encrypted presence & avatars, Group Admin chat lock, full PQ transcript binding (farlo-v6-pq-hybrid-root), daily rotating 1-to-1 Nostr tags (pairDayTag), deterministic group sender_tag, encrypted local DTN/dedup storage, fail-closed EXIF stripping, and Tor RF isolation.

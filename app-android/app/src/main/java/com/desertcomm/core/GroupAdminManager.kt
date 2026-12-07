@@ -82,6 +82,7 @@ object GroupAdminManager {
     ): Boolean {
         if (!roster.groupId.startsWith("GRP-") || roster.epoch !in 1..1_000_000 || roster.members.isEmpty()) return false
         if (expectedAdminId != null && !roster.adminId.equals(expectedAdminId, ignoreCase = true)) return false
+        if (roster.keyHashB64.isBlank()) return false
         if (expectedKeyHashB64 != null && roster.keyHashB64 != expectedKeyHashB64) return false
         val adminEntry = roster.members.firstOrNull { it.id.equals(roster.adminId, ignoreCase = true) } ?: return false
 
@@ -100,14 +101,17 @@ object GroupAdminManager {
         if (!sigEdPub.contentEquals(adminEdPub)) return false
 
         val canon = canonicalRosterPayload(roster.groupId, roster.name, roster.epoch, roster.adminId, roster.members, roster.keyHashB64)
-        if (!NativeBridgeV3.verifySenderPayload(sigBlock, canon.toByteArray(Charsets.UTF_8))) return false
+        if (!NativeBridgeV3.verifySenderPayload(adminEdPub, sigBlock, canon.toByteArray(Charsets.UTF_8))) return false
 
-        for (m in roster.members) {
-            val xBytes = Base64.decode(m.xPubB64, Base64.NO_WRAP)
-            val edBytes = Base64.decode(m.edPubB64, Base64.NO_WRAP)
-            HardwareKeystore.savePeerKeysV5(context, m.id.uppercase(), xBytes, edBytes)
-        }
         return true
+    }
+
+    fun commitRosterKeys(context: Context, roster: SignedGroupRoster) {
+        for (m in roster.members) {
+            val xBytes = runCatching { Base64.decode(m.xPubB64, Base64.NO_WRAP) }.getOrNull() ?: continue
+            val edBytes = runCatching { Base64.decode(m.edPubB64, Base64.NO_WRAP) }.getOrNull() ?: continue
+            if (xBytes.size == 32 && edBytes.size == 32) HardwareKeystore.savePeerKeysV5(context, m.id.uppercase(), xBytes, edBytes)
+        }
     }
 
     fun toJson(roster: SignedGroupRoster): String {
@@ -134,7 +138,7 @@ object GroupAdminManager {
         val root = JSONObject(json)
         val arr = root.getJSONArray("members")
         val list = mutableListOf<GroupMemberInfo>()
-        for (i in 0 until arr.length()) {
+        for (i in 0 until arr.length().coerceAtMost(100)) {
             val o = arr.getJSONObject(i)
             list.add(GroupMemberInfo(o.getString("id").uppercase(), o.getString("x"), o.getString("ed")))
         }
@@ -150,6 +154,7 @@ object GroupAdminManager {
     }.getOrNull()
 
     fun saveRoster(context: Context, roster: SignedGroupRoster): Boolean {
+        commitRosterKeys(context, roster)
         val gid = roster.groupId.uppercase()
         val enc = HardwareKeystore.encryptKeystoreAad(toJson(roster).toByteArray(Charsets.UTF_8), "grp_roster|$gid") ?: return false
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("roster_$gid", enc).commit()
