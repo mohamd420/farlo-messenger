@@ -96,7 +96,7 @@ object WispLanMesh {
                 rxSocket = sock
                 runCatching { sock.joinGroup(InetAddress.getByName(MULTICAST_GROUP)) }
                 val buf = ByteArray(2048)
-                val ipRates = HashMap<String, Pair<Long, Int>>()
+                val ipRates = HashMap<String, Pair<Long, Int>>(); var globalSec = 0L; var globalCnt = 0
                 while (running) {
                     val pkt = DatagramPacket(buf, buf.size)
                     sock.receive(pkt)
@@ -105,9 +105,10 @@ object WispLanMesh {
                     val nowSec = System.currentTimeMillis() / 1000L
                     val prevR = ipRates[srcIp]
                     val cnt = if (prevR != null && prevR.first == nowSec) prevR.second + 1 else 1
-                    if (ipRates.size > 128) ipRates.clear()
-                    ipRates[srcIp] = nowSec to cnt
-                    if (cnt <= 45) {
+                    if (nowSec != globalSec) { globalSec = nowSec; globalCnt = 0; ipRates.entries.removeIf { it.value.first != nowSec } }
+                    globalCnt++
+                    if (ipRates.size < 128 || ipRates.containsKey(srcIp)) ipRates[srcIp] = nowSec to cnt
+                    if (globalCnt <= 200 && cnt <= 45) {
                         val assembled = ingestPacket(text)
                         if (assembled != null) onPacketReceived?.invoke(assembled)
                     }

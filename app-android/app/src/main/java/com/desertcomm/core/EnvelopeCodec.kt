@@ -45,7 +45,7 @@ object EnvelopeCodec {
 
     fun blindDestTag(id: String): String {
         val norm = id.trim().uppercase()
-        val hash = NostrCrypto.sha256Hex("SADA-DEST-V3|$norm")
+        val hash = NostrCrypto.sha256Hex("DC-DEST:$norm")
         return hash.take(16).uppercase()
     }
 

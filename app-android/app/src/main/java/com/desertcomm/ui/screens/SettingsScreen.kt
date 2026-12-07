@@ -120,7 +120,7 @@ internal fun SettingsScreen(
     val avatarPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
             runCatching {
-                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                val bytes = ImageHelper.readUriBounded(context, uri)
                 val bmp = bytes?.let { ImageHelper.decodeSafeBitmap(it) }
                 if (bmp != null) {
                     val size = minOf(bmp.width, bmp.height)

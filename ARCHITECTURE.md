@@ -13,7 +13,7 @@ Farlo Messenger is a 100% FOSS (GPL-3.0-only) hybrid online/off-grid Android mes
   - `security/`: `HardwareKeystore` (Android Keystore StrongBox/TEE AES-256-GCM with domain-separated AAD).
   - `service/`: `DesertCommFgService` (foreground connectedDevice/dataSync/microphone service).
   - `ui/`: Compose UI, strings, and theme components.
-- `sada-server/`: Self-hosted hardened Docker Compose stack (`ntfy` + `coturn` with SSRF blocks).
+- `sada-server/`: Self-hosted hardened Docker Compose stack (`ntfy` + `nostr-rs-relay` + `coturn` with SSRF blocks).
 
 ## Data & Crypto Flow
 1. **Identity**: 128-bit `DC-{32hex}` derived from `BLAKE3(Ed25519 || X25519)` stored wrapped in Android Keystore.

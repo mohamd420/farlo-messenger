@@ -393,12 +393,7 @@ object ChatRepository {
     private val sentToPeerBundles = mutableMapOf<String, MutableMap<String, Long>>()
     private const val MAX_MESH_HOPS = 6
 
-    private fun blindDestTag(id: String): String {
-        val clean = id.trim().uppercase()
-        if (clean == "*") return "*"
-        val hash = MessageDigest.getInstance("SHA-256").digest("DC-DEST:$clean".toByteArray(Charsets.UTF_8))
-        return hash.take(8).joinToString("") { "%02X".format(it) }
-    }
+    private fun blindDestTag(id: String): String = EnvelopeCodec.blindDestTag(id)
 
     private fun grpDayTag(ctx: Context, gid: String, dayOffset: Long = 0L): String {
         val gk = HardwareKeystore.getGroupKey(ctx, gid) ?: return blindDestTag(gid)

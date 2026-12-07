@@ -247,7 +247,7 @@ object HardwareKeystore {
         val ct = raw.copyOfRange(1 + ivLen, raw.size)
         val hwKey = getOrCreateHardwareKey()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        runCatching { cipher.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, iv)); cipher.updateAAD("farlo_chat_history_v6".toByteArray(Charsets.UTF_8)); String(cipher.doFinal(ct), Charsets.UTF_8) }.getOrElse { val c2 = Cipher.getInstance("AES/GCM/NoPadding"); c2.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, iv)); val leg = String(c2.doFinal(ct), Charsets.UTF_8); if (!leg.trimStart().startsWith("{") && !leg.trimStart().startsWith("[")) error("Invalid history JSON"); saveEncryptedHistory(context, leg); leg }
+        runCatching { cipher.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, iv)); cipher.updateAAD("farlo_chat_history_v6".toByteArray(Charsets.UTF_8)); String(cipher.doFinal(ct), Charsets.UTF_8) }.getOrElse { val c2 = Cipher.getInstance("AES/GCM/NoPadding"); c2.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, iv)); val leg = String(c2.doFinal(ct), Charsets.UTF_8); if (!leg.trimStart().startsWith("{") && !leg.trimStart().startsWith("[") && !leg.startsWith("JSON_V5|")) error("Invalid history JSON"); saveEncryptedHistory(context, leg); leg }
     }.getOrNull()
 
     fun getOrCreateStaticKeypair(context: Context, keygen: () -> Pair<ByteArray, ByteArray>): Pair<ByteArray, ByteArray> {

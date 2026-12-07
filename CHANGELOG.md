@@ -1,6 +1,6 @@
 # Changelog — Farlo Messenger
 
-## [6.1.0] - In Development (dev branch)
+## [6.1.0] - 2026-12-07
 ### Architecture & Code Quality
 - Modularized MainActivity.kt (3,454 -> 1,208 lines) into dedicated Compose screens: HomeScreen, ChatScreen, SettingsScreen, ChatInfoScreen, PinLockDialogs, QrAndSystemDialogs, and FarloUiHelpers.
 - Extracted EnvelopeCodec and MessageNotificationHelper from ChatRepository with expanded JVM unit tests.

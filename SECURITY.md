@@ -14,9 +14,9 @@
 - **Transport & Call Hardening**: Fail-closed Embedded Tor (decoupled from local DNS `safeDns` to prevent DNS leaks and support `.onion`), non-exported broadcast receivers (`ContextCompat.RECEIVER_NOT_EXPORTED`), `usesCleartextTraffic="false"`, native `k256` Schnorr Nostr event signing/verification, no silent fallback to public `ntfy.sh`, saved-peer gating on auto-downloads / WebRTC offers / BLE DTN flushes, `isChannelOpen` guard on live PTT, optional `TURN Relay-Only` call mode, and `coturn` `--denied-peer-ip` SSRF blocking in `sada-server/docker-compose.yml`.
 - **Local Storage & App Lock Hardening**: Android Keystore `AES-GCM` with strict AAD (one-time legacy migration, no plaintext fallback), monotonic `elapsedRealtime()` + `BOOT_COUNT` PIN lockout resistant to clock changes and reboots, masked PIN & backup password fields, private lock-screen notifications when locked, `FLAG_SECURE`, explicit cloud-backup/D2D exclusion, allowlisted backups excluding PIN hashes, and in-memory decryption/playback for `VOICE:`, `PTT:`, `HDVOICE`, and `HDIMG`.
 
-## Known Architectural Limits & Planned for v6.1+
-- **Metadata Privacy:** Rotating BLE advertisement beacons and daily rotating Nostr pair/group tags (`pairDayTag` / `grpDayTag`) are implemented in v6.1.0; per-step `hdr_key` rotation and O(1) session tags (`PQR3:`) are planned for v6.1+.
-- **Database & Group Protocol (`v6.1+`)**: `SQLCipher` database migration and full `OpenMLS` authenticated group membership.
+## Known Architectural Limits & Planned for v6.2+
+- **Metadata Privacy:** Rotating BLE advertisement beacons and daily rotating Nostr pair/group tags (`pairDayTag` / `grpDayTag`) are implemented in v6.1.0; per-step `hdr_key` rotation and O(1) session tags (`PQR3:`) are planned for v6.2+.
+- **Database & Group Protocol (`v6.2+`)**: `SQLCipher` database migration and full `OpenMLS` authenticated group membership.
 - **Assurance**: Reproducible CI builds (GitHub Actions / F-Droid) and an independent third-party cryptographic audit.
 
 > **Disclosure:** Farlo `v6.1.0` has undergone iterative static security audits and live device testing, but has **not** yet completed a formal independent third-party cryptographic audit.

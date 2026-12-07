@@ -27,4 +27,4 @@
 ## 6. Documented Trade-Offs & v6.1 Roadmap
 - Non-Repudiation (No Cryptographic Deniability): Signing MSG2|v5 with static Ed25519 prioritizes verifiable sender authenticity across untrusted offline DTN/mesh relays over deniability.
 - First-Contact BLE (TOFU): Initial BLE links with unpinned peers use Trust-On-First-Use until verified out-of-band via QR / Safety Number.
-- Planned for v6.1+: Periodic ML-KEM-768 re-encapsulation (PQ PCS), PQR3: 4-byte rotating session hint (O(1) lookup), and SQLCipher local metadata database.
+- Planned for v6.2+: Periodic ML-KEM-768 re-encapsulation (PQ PCS), PQR3: 4-byte rotating session hint (O(1) lookup), and SQLCipher local metadata database.

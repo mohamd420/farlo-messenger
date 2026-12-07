@@ -15,6 +15,21 @@ object ImageHelper {
     private const val MAX_DECODE_PIXELS = 36_000_000L
     private val bitmapCache = LruCache<String, Bitmap>(40)
 
+    fun readUriBounded(context: Context, uri: Uri, maxBytes: Int = 25 * 1024 * 1024): ByteArray? = runCatching {
+        context.contentResolver.openInputStream(uri)?.use { ins ->
+            val buf = ByteArrayOutputStream()
+            val chunk = ByteArray(16384)
+            var total = 0
+            while (true) {
+                val r = ins.read(chunk)
+                if (r <= 0) break
+                total += r
+                if (total > maxBytes) error("File exceeds size limit")
+                buf.write(chunk, 0, r)
+            }
+            buf.toByteArray()
+        }
+    }.getOrNull()
     fun decodeSafeBitmap(bytes: ByteArray, maxDim: Int = MAX_DECODE_DIM): Bitmap? = runCatching {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)

@@ -1056,7 +1056,7 @@ fun ChatApp(
     pendingImageUri?.let { uri ->
         val previewBmp = remember(uri) {
             runCatching {
-                context.contentResolver.openInputStream(uri)?.use { ImageHelper.decodeSafeBitmap(it.readBytes()) }
+                ImageHelper.readUriBounded(context, uri)?.let { ImageHelper.decodeSafeBitmap(it) }
             }.getOrNull()
         }
         Dialog(
@@ -1097,7 +1097,7 @@ fun ChatApp(
                                 Thread {
                                     if (isOnlineUnlimited) {
                                         runCatching {
-                                            val rawBmp = context.contentResolver.openInputStream(selected)?.use { ImageHelper.decodeSafeBitmap(it.readBytes()) }
+                                            val rawBmp = ImageHelper.readUriBounded(context, selected)?.let { ImageHelper.decodeSafeBitmap(it) }
                                                 ?: error("تعذر فتح الصورة")
                                             val maxDim = 1600
                                             val scale = minOf(1f, maxDim.toFloat() / maxOf(rawBmp.width, rawBmp.height).coerceAtLeast(1))

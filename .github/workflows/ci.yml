@@ -60,7 +60,7 @@ jobs:
         working-directory: desertcomm-v3
         run: |
           export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME}}"
-          RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384" cargo ndk -t arm64-v8a -o ../ci-jniLibs build --release --locked -p desertcomm-ffi
+          RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 --remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$PWD=/src" cargo ndk -t arm64-v8a -o ../ci-jniLibs build --release --locked -p desertcomm-ffi
           echo "=== CI Source-Built SHA-256 ==="
           sha256sum ../ci-jniLibs/arm64-v8a/libdesertcomm_v3.so
           echo "=== Repo Committed SHA-256 ==="
