@@ -53,102 +53,19 @@ object ChatRepository {
     private val UUID_STRICT_REGEX = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
     private const val MSG_CHANNEL_ID = "desertcomm_messages_high"
 
-    private fun verifyAndPinSenderKeys(
-        appContext: Context,
-        sender: String,
-        senderPubB64: String,
-        sigB64: String?,
-        canonical: ByteArray
-    ): Boolean {
-        if (sigB64 == null) {
-            BleManager.setStatus(com.desertcomm.ui.SadaStrings.tr("⚠️ تم رفض رسالة غير موقّعة من $sender", "⚠️ Rejected unsigned message from $sender"))
-            return false
-        }
-        val sb = runCatching { Base64.decode(sigB64, Base64.NO_WRAP) }.getOrNull()
-        val expEd = if (sb != null && sb.size == 96) (HardwareKeystore.getPeerEdKey(appContext, sender) ?: sb.copyOfRange(0, 32)) else null
-        if (sb == null || sb.size != 96 || expEd == null || !NativeBridgeV3.verifySenderPayload(expEd, sb, canonical)) {
-            BleManager.setStatus(com.desertcomm.ui.SadaStrings.tr("⚠️ تم رفض رسالة مزوّرة التوقيع من $sender", "⚠️ Rejected forged signature from $sender"))
-            return false
-        }
-        val pk = runCatching { Base64.decode(senderPubB64, Base64.NO_WRAP) }.getOrNull()
-        if (pk == null || pk.size != 32) {
-            BleManager.setStatus(com.desertcomm.ui.SadaStrings.tr("⚠️ تم رفض مفتاح غير صالح من $sender", "⚠️ Rejected invalid public key from $sender"))
-            return false
-        }
-        val vkBytes = sb.copyOfRange(0, 32); val idMismatch = !(sender.startsWith("DC-") && sender.length == 35 && HardwareKeystore.deriveIdV5(vkBytes, pk) == sender); if (idMismatch) { BleManager.setStatus(com.desertcomm.ui.SadaStrings.tr("⚠️ تم رفض هوية مزوّرة: $sender", "⚠️ Rejected spoofed ID: $sender")); return false }
-        return synchronized(HardwareKeystore) {
-        val existingX25519 = HardwareKeystore.getPeerPublicKey(appContext, sender)
-        if (existingX25519 != null && !existingX25519.contentEquals(pk)) {
-            BleManager.setStatus(com.desertcomm.ui.SadaStrings.tr("⚠️ تحذير أمني: تغيّر مفتاح $sender — تحقق من رقم الأمان!", "⚠️ Security Alert: $sender key changed — verify Safety Number!"))
-            return@synchronized false
-        }
-        val edPrefs = appContext.getSharedPreferences("farlo_ed_pins", Context.MODE_PRIVATE)
-        val vkB64 = Base64.encodeToString(sb.copyOfRange(0, 32), Base64.NO_WRAP)
-        val pinnedEd = edPrefs.getString(sender, null)
-        if (pinnedEd != null && pinnedEd != vkB64) {
-            BleManager.setStatus(com.desertcomm.ui.SadaStrings.tr("⚠️ تحذير: تغيّر مفتاح توقيع $sender!", "⚠️ Alert: $sender signing key mismatch!"))
-            return@synchronized false
-        }
-        if (existingX25519 == null || pinnedEd == null) {
-            if (!HardwareKeystore.savePeerKeysV5(appContext, sender, pk, vkBytes)) return@synchronized false
-        }
-        true
-        }
-    }
-
-
+    private fun verifyAndPinSenderKeys(appContext: Context, sender: String, senderPubB64: String, sigB64: String?, canonical: ByteArray): Boolean =
+        BleHandshakeHandler.verifyAndPinSenderKeys(appContext, sender, senderPubB64, sigB64, canonical)
 
     @Volatile private var myBleEphPub: ByteArray? = null
-
     private fun deriveBleDirKey(shared: ByteArray, label: String, transcript: ByteArray): ByteArray =
-        MessageDigest.getInstance("SHA-256").digest("$label|".toByteArray(Charsets.UTF_8) + shared + transcript)
-
-    private fun signBleHandshake(ephPub: ByteArray, peerEph: ByteArray? = null): ByteArray? {
-        val priv = myStaticPriv ?: return null
-        val xPub = myStaticPub ?: return null
-        val tsBytes = ByteBuffer.allocate(8).putLong(System.currentTimeMillis()).array()
-        val payload = "BLE-HS-V5|".toByteArray(Charsets.UTF_8) + ephPub + xPub + (peerEph ?: ByteArray(0)) + tsBytes
-        val sigBlock = NativeBridgeV3.signSenderPayload(priv, payload) ?: return null
-        return ephPub + xPub + sigBlock + tsBytes // 168 bytes
-    }
-
-    @Volatile private var lastVerifiedBlePeerId: String? = null
-    private val seenBleHandshakes = java.util.LinkedHashSet<String>()
-
-    private fun verifyBleHandshake(ctx: Context, raw: ByteArray, expectedPeerEph: ByteArray? = null): ByteArray? {
-        if (raw.size != 168) return null
-        val tsBytes = raw.copyOfRange(160, 168)
-        if (kotlin.math.abs(System.currentTimeMillis() - ByteBuffer.wrap(tsBytes).long) > 60_000L) return null
-        val hsHash = java.security.MessageDigest.getInstance("SHA-256").digest(raw).joinToString("") { "%02x".format(it) }
-        synchronized(seenBleHandshakes) {
-            if (seenBleHandshakes.contains(hsHash)) return null
-        }
-        val ephPub = raw.copyOfRange(0, 32)
-        val peerXPub = raw.copyOfRange(32, 64)
-        val sigBlock = raw.copyOfRange(64, 160)
-        val peerEdPub = sigBlock.copyOfRange(0, 32)
-        val payload = "BLE-HS-V5|".toByteArray(Charsets.UTF_8) + ephPub + peerXPub + (expectedPeerEph ?: ByteArray(0)) + tsBytes
-        val expBleEd = HardwareKeystore.getPeerEdKey(ctx, HardwareKeystore.deriveIdV5(peerEdPub, peerXPub).orEmpty()) ?: peerEdPub
-        if (!NativeBridgeV3.verifySenderPayload(expBleEd, sigBlock, payload)) return null
-        val derivedId = HardwareKeystore.deriveIdV5(peerEdPub, peerXPub) ?: return null
-        val expectedPrefix = BleManager.connectedPeerId?.trim()?.uppercase()
-        if (!expectedPrefix.isNullOrEmpty() && expectedPrefix.startsWith("DC-") && !derivedId.startsWith(expectedPrefix, ignoreCase = true)) {
-            return null
-        }
-        val pinnedX = HardwareKeystore.getPeerPublicKey(ctx, derivedId)
-        if (pinnedX != null && !pinnedX.contentEquals(peerXPub)) return null
-        val pinnedEdB64 = ctx.getSharedPreferences("farlo_ed_pins", Context.MODE_PRIVATE).getString(derivedId, null)
-        if (pinnedEdB64 != null) {
-            val pinnedEd = runCatching { Base64.decode(pinnedEdB64, Base64.NO_WRAP) }.getOrNull()
-            if (pinnedEd == null || !pinnedEd.contentEquals(peerEdPub)) return null
-        }
-        synchronized(seenBleHandshakes) {
-            if (!seenBleHandshakes.add(hsHash)) return null
-            if (seenBleHandshakes.size > 256) seenBleHandshakes.iterator().let { if (it.hasNext()) { it.next(); it.remove() } }
-        }
-        lastVerifiedBlePeerId = derivedId
-        return ephPub
-    }
+        BleHandshakeHandler.deriveBleDirKey(shared, label, transcript)
+    private fun signBleHandshake(ephPub: ByteArray, peerEph: ByteArray? = null): ByteArray? =
+        BleHandshakeHandler.signBleHandshake(myStaticPriv, myStaticPub, ephPub, peerEph)
+    private var lastVerifiedBlePeerId: String?
+        get() = BleHandshakeHandler.lastVerifiedBlePeerId
+        set(v) { BleHandshakeHandler.lastVerifiedBlePeerId = v }
+    private fun verifyBleHandshake(ctx: Context, raw: ByteArray, expectedPeerEph: ByteArray? = null): ByteArray? =
+        BleHandshakeHandler.verifyBleHandshake(ctx, raw, expectedPeerEph)
 
     private fun unwrapMediaPayload(raw: String): String = EnvelopeCodec.unwrapMediaPayload(raw)
     private fun computeExpiryMs(raw: String): Long = EnvelopeCodec.computeExpiryMs(raw)
@@ -2224,78 +2141,19 @@ object ChatRepository {
     }
 
     private fun persistHistoryToDisk(context: Context, map: Map<String, List<ChatMessage>>) {
-        diskExecutor.execute {
-            val root = org.json.JSONObject()
-            map.forEach { (chatId, msgs) ->
-                val arr = org.json.JSONArray()
-                msgs.takeLast(150).forEach { m ->
-                    if (m.text.startsWith("GRP_SK|") || m.text.startsWith("GRP_SK_REQ|") || m.text.startsWith("PROFILE_NAME|")) return@forEach
-                    val o = org.json.JSONObject()
-                    o.put("t", m.text)
-                    o.put("me", m.isMe)
-                    o.put("tm", m.timeText)
-                    o.put("b", m.statusBadge)
-                    o.put("u", m.uid)
-                    o.put("e", m.expiresAtMs)
-                    arr.put(o)
-                }
-                root.put(chatId, arr)
-            }
-            HardwareKeystore.saveEncryptedHistory(context, "JSON_V5|" + root.toString())
-        }
+        diskExecutor.execute { ChatHistoryStore.saveSync(context, map) }
     }
 
     private fun loadHistoryFromDisk(context: Context) {
         cryptoExecutor.execute {
-            val data = HardwareKeystore.loadEncryptedHistory(context) ?: return@execute
-            val restored = mutableMapOf<String, MutableList<ChatMessage>>()
-            val nowMs = System.currentTimeMillis()
-            var needsResave = false
-            if (data.startsWith("JSON_V5|")) {
-                runCatching {
-                    val root = org.json.JSONObject(data.removePrefix("JSON_V5|"))
-                    root.keys().forEach { chatId ->
-                        val arr = root.optJSONArray(chatId) ?: return@forEach
-                        for (i in 0 until arr.length()) {
-                            val o = arr.optJSONObject(i) ?: continue
-                            val text = o.optString("t", "")
-                            if (text.startsWith("GRP_SK|") || text.startsWith("GRP_SK_REQ|") || text.startsWith("PROFILE_NAME|")) { needsResave = true; continue }
-                            val isMeVal = o.optBoolean("me", false)
-                            val tm = o.optString("tm", "")
-                            val badge = o.optString("b", "")
-                            val uidVal = o.optString("u", "").ifBlank { UUID.randomUUID().toString() }
-                            val expVal = o.optLong("e", 0L)
-                            if (expVal in 1L..nowMs) { deleteMediaFilesForText(context, text); needsResave = true; continue }
-                            restored.getOrPut(chatId) { mutableListOf() }.add(ChatMessage(text, isMeVal, tm, badge, uidVal, expVal))
-                            if (expVal > nowMs) {
-                                mainHandler.postDelayed({ deleteLocalMessage(chatId, uidVal, isMeVal) }, expVal - nowMs)
-                            }
-                        }
-                    }
-                }
-            } else {
-                needsResave = true
-                data.lineSequence().forEach { line ->
-                    val p = line.split('\t')
-                    if (p.size >= 5) {
-                        val text = runCatching { String(Base64.decode(p[4], Base64.NO_WRAP), Charsets.UTF_8) }.getOrNull() ?: return@forEach
-                        if (text.startsWith("GRP_SK|") || text.startsWith("GRP_SK_REQ|") || text.startsWith("PROFILE_NAME|")) return@forEach
-                        val uidVal = p.getOrNull(5)?.takeIf { UUID_STRICT_REGEX.matches(it) } ?: UUID.randomUUID().toString()
-                        val expVal = p.getOrNull(6)?.toLongOrNull() ?: 0L
-                        if (expVal in 1L..nowMs) { deleteMediaFilesForText(context, text); return@forEach }
-                        val isMeVal = p[1] == "1"
-                        restored.getOrPut(p[0]) { mutableListOf() }.add(ChatMessage(text, isMeVal, p[2], p[3], uidVal, expVal))
-                        if (expVal > nowMs) {
-                            val chatKey = p[0]
-                            mainHandler.postDelayed({ deleteLocalMessage(chatKey, uidVal, isMeVal) }, expVal - nowMs)
-                        }
-                    }
-                }
+            val loaded = ChatHistoryStore.loadSync(context) ?: return@execute
+            if (loaded.conversations.isNotEmpty()) {
+                mainHandler.post { _conversations.value = loaded.conversations }
             }
-            if (restored.isNotEmpty()) {
-                mainHandler.post { _conversations.value = restored }
+            loaded.pendingExpiries.forEach { (cid, msg, delayMs) ->
+                mainHandler.postDelayed({ deleteLocalMessage(cid, msg.uid, msg.isMe) }, delayMs)
             }
-            if (needsResave) persistHistoryToDisk(context, restored)
+            if (loaded.needsResave) persistHistoryToDisk(context, loaded.conversations)
         }
     }
 
