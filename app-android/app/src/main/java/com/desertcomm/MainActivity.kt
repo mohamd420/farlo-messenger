@@ -175,7 +175,12 @@ private val TelegramLightScheme = lightColorScheme(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (HardwareKeystore.isScreenSecurityEnabled(this)) { window.setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE, android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+        if (HardwareKeystore.isScreenSecurityEnabled(this)) {
+            window.setFlags(
+                android.view.WindowManager.LayoutParams.FLAG_SECURE,
+                android.view.WindowManager.LayoutParams.FLAG_SECURE
+            )
+        }
         val initialChat = intent?.getStringExtra("open_chat_id")
         setContent {
             var darkTheme by remember { mutableStateOf(HardwareKeystore.isDarkMode(this)) }
@@ -187,13 +192,31 @@ class MainActivity : ComponentActivity() {
                     val isUnlocked = appUnlockedState
                     var pinTry by remember { mutableStateOf("") }
                     var pinErr by remember { mutableStateOf(false) }
-                    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = MaterialTheme.colorScheme.background
+                    ) {
                         if (!isUnlocked) {
                             var lockoutNotice by remember { mutableStateOf("") }
-                            Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary)
-                                    Text(tr.lockedTitle, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            Box(
+                                Modifier.fillMaxSize().padding(24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Lock,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(56.dp),
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        tr.lockedTitle,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                     OutlinedTextField(
                                         value = pinTry,
                                         onValueChange = {
@@ -208,25 +231,46 @@ class MainActivity : ComponentActivity() {
                                         singleLine = true,
                                         isError = pinErr
                                     )
-                                    if (lockoutNotice.isNotEmpty()) Text(lockoutNotice, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                                    else if (pinErr) Text(tr.wrongPin, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                                    if (lockoutNotice.isNotEmpty()) Text(
+                                        lockoutNotice,
+                                        color = MaterialTheme.colorScheme.error,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                    else if (pinErr) Text(
+                                        tr.wrongPin,
+                                        color = MaterialTheme.colorScheme.error,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
                                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         Button(onClick = {
-                                            val remMs = HardwareKeystore.getPinLockoutRemainingMs(this@MainActivity)
+                                            val remMs =
+                                                HardwareKeystore.getPinLockoutRemainingMs(this@MainActivity)
                                             if (remMs > 0L) {
-                                                val waitSec = ((remMs + 999L) / 1000L).coerceAtLeast(1L)
-                                                lockoutNotice = SadaStrings.tr("محاولات خاطئة كثيرة — انتظر $waitSec ثانية", "Too many tries — wait ${waitSec}s")
+                                                val waitSec =
+                                                    ((remMs + 999L) / 1000L).coerceAtLeast(1L)
+                                                lockoutNotice = SadaStrings.tr(
+                                                    "محاولات خاطئة كثيرة — انتظر $waitSec ثانية",
+                                                    "Too many tries — wait ${waitSec}s"
+                                                )
                                                 pinTry = ""
                                                 return@Button
                                             }
-                                            if (HardwareKeystore.verifyAppLockPin(this@MainActivity, pinTry)) {
+                                            if (HardwareKeystore.verifyAppLockPin(
+                                                    this@MainActivity,
+                                                    pinTry
+                                                )
+                                            ) {
                                                 HardwareKeystore.resetPinFailures(this@MainActivity)
                                                 lockoutNotice = ""
                                                 appUnlockedState = true
                                             } else {
-                                                val delayMs = HardwareKeystore.recordPinFailure(this@MainActivity)
+                                                val delayMs =
+                                                    HardwareKeystore.recordPinFailure(this@MainActivity)
                                                 if (delayMs > 0L) {
-                                                    lockoutNotice = SadaStrings.tr("محاولات خاطئة كثيرة — انتظر ${delayMs / 1000L} ثانية", "Too many tries — wait ${delayMs / 1000L}s")
+                                                    lockoutNotice = SadaStrings.tr(
+                                                        "محاولات خاطئة كثيرة — انتظر ${delayMs / 1000L} ثانية",
+                                                        "Too many tries — wait ${delayMs / 1000L}s"
+                                                    )
                                                 }
                                                 pinErr = true
                                                 pinTry = ""
@@ -235,18 +279,37 @@ class MainActivity : ComponentActivity() {
                                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                                             TextButton(onClick = {
                                                 runCatching {
-                                                    val builder = android.hardware.biometrics.BiometricPrompt.Builder(this@MainActivity)
-                                                        .setTitle(SadaStrings.tr("فتح فارلو بالبصمة", "Unlock Farlo with Biometrics"))
-                                                        .setNegativeButton("إلغاء", mainExecutor) { _, _ -> }
+                                                    val builder =
+                                                        android.hardware.biometrics.BiometricPrompt.Builder(
+                                                            this@MainActivity
+                                                        )
+                                                            .setTitle(
+                                                                SadaStrings.tr(
+                                                                    "فتح فارلو بالبصمة",
+                                                                    "Unlock Farlo with Biometrics"
+                                                                )
+                                                            )
+                                                            .setNegativeButton(
+                                                                "إلغاء",
+                                                                mainExecutor
+                                                            ) { _, _ -> }
                                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                                                         builder.setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG)
                                                     }
                                                     val prompt = builder.build()
-                                                    val bioCrypto = HardwareKeystore.createBiometricCryptoObject()
-                                                    val cb = object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
-                                                        override fun onAuthenticationSucceeded(result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult?) {
+                                                    val bioCrypto =
+                                                        HardwareKeystore.createBiometricCryptoObject()
+                                                    val cb = object :
+                                                        android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+                                                        override fun onAuthenticationSucceeded(
+                                                            result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult?
+                                                        ) {
                                                             if (bioCrypto != null) {
-                                                                val okCipher = runCatching { result?.cryptoObject?.cipher?.doFinal("farlo-bio".toByteArray()) != null }.getOrDefault(false)
+                                                                val okCipher = runCatching {
+                                                                    result?.cryptoObject?.cipher?.doFinal(
+                                                                        "farlo-bio".toByteArray()
+                                                                    ) != null
+                                                                }.getOrDefault(false)
                                                                 if (!okCipher) return
                                                             }
                                                             HardwareKeystore.resetPinFailures(this@MainActivity)
@@ -254,9 +317,17 @@ class MainActivity : ComponentActivity() {
                                                         }
                                                     }
                                                     if (bioCrypto != null) {
-                                                        prompt.authenticate(bioCrypto, android.os.CancellationSignal(), mainExecutor, cb)
+                                                        prompt.authenticate(
+                                                            bioCrypto,
+                                                            android.os.CancellationSignal(),
+                                                            mainExecutor,
+                                                            cb
+                                                        )
                                                     } else {
-                                                        lockoutNotice = SadaStrings.tr("يرجى فتح التطبيق برمز PIN لإعادة تفعيل البصمة بأمان", "Unlock with PIN first to re-enable secure biometrics")
+                                                        lockoutNotice = SadaStrings.tr(
+                                                            "يرجى فتح التطبيق برمز PIN لإعادة تفعيل البصمة بأمان",
+                                                            "Unlock with PIN first to re-enable secure biometrics"
+                                                        )
                                                     }
                                                 }
                                             }) { Text(tr.biometricBtn) }
@@ -320,11 +391,15 @@ fun ChatApp(
     val savedPeers by ChatRepository.savedPeers.collectAsState()
     val nicknames by ChatRepository.nicknames.collectAsState()
     val myDisplayName by ChatRepository.myDisplayName.collectAsState()
-    val peerProfileNames: Map<String, String> by ChatRepository.peerProfileNames.collectAsState(initial = emptyMap())
+    val peerProfileNames: Map<String, String> by ChatRepository.peerProfileNames.collectAsState(
+        initial = emptyMap()
+    )
     val hiddenChats by ChatRepository.hiddenChats.collectAsState()
     var homeTab by remember { mutableIntStateOf(0) }
-    val showChatInfoDialogState = remember { mutableStateOf(false) }; var showChatInfoDialog by showChatInfoDialogState
-    val confirmChatActionState = remember { mutableStateOf<String?>(null) }; var confirmChatAction by confirmChatActionState
+    val showChatInfoDialogState = remember { mutableStateOf(false) };
+    var showChatInfoDialog by showChatInfoDialogState
+    val confirmChatActionState = remember { mutableStateOf<String?>(null) };
+    var confirmChatAction by confirmChatActionState
     val dtnQueuedCount by ChatRepository.dtnQueuedCount.collectAsState()
     val blockedPeers by ChatRepository.blockedPeers.collectAsState()
     val groups by ChatRepository.groups.collectAsState()
@@ -339,7 +414,8 @@ fun ChatApp(
     val chatLastActivity by ChatRepository.chatLastActivity.collectAsState()
     var replyingToMsg by remember { mutableStateOf<ChatMessage?>(null) }
     var disappearSeconds by remember { mutableStateOf(0) }
-    val showSafetyDialogState = remember { mutableStateOf(false) }; var showSafetyDialog by showSafetyDialogState
+    val showSafetyDialogState = remember { mutableStateOf(false) };
+    var showSafetyDialog by showSafetyDialogState
     var torProxyEnabled by remember { mutableStateOf(HardwareKeystore.isTorProxyEnabled(context)) }
     val torStatus by com.desertcomm.p2p.EmbeddedTorManager.status.collectAsState()
     var safetyRefreshTick by remember { mutableStateOf(0) }
@@ -347,7 +423,8 @@ fun ChatApp(
     val wfdConnectedState by WifiDirectManager.isConnected.collectAsState()
     var showBackupDialog by remember { mutableStateOf(false) }
     var backupRestorePassword by remember { mutableStateOf("") }
-    val showPttDialogState = remember { mutableStateOf(false) }; var showPttDialog by showPttDialogState
+    val showPttDialogState = remember { mutableStateOf(false) };
+    var showPttDialog by showPttDialogState
     var isPttTalking by remember { mutableStateOf(false) }
     var pttSeconds by remember { mutableStateOf(0) }
     val callState by SadaCallManager.state.collectAsState()
@@ -363,23 +440,39 @@ fun ChatApp(
         }
     }
 
-    val backupRestoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-        if (uri != null) {
-            Thread {
-                val pwdNow = backupRestorePassword; backupRestorePassword = ""; EncryptedBackupManager.restoreEncryptedBackup(context, uri, pwdNow)
+    val backupRestoreLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+            if (uri != null) {
+                Thread {
+                    val pwdNow = backupRestorePassword; backupRestorePassword =
+                    ""; EncryptedBackupManager.restoreEncryptedBackup(context, uri, pwdNow)
                     .onSuccess { cnt ->
                         android.os.Handler(android.os.Looper.getMainLooper()).post {
-                            android.widget.Toast.makeText(context, SadaStrings.tr("تمت الاستعادة بنجاح ($cnt عنصر) — أعد فتح التطبيق", "Restored $cnt items — restart app"), android.widget.Toast.LENGTH_LONG).show()
+                            android.widget.Toast.makeText(
+                                context,
+                                SadaStrings.tr(
+                                    "تمت الاستعادة بنجاح ($cnt عنصر) — أعد فتح التطبيق",
+                                    "Restored $cnt items — restart app"
+                                ),
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
                         }
                     }
                     .onFailure { err ->
                         android.os.Handler(android.os.Looper.getMainLooper()).post {
-                            android.widget.Toast.makeText(context, SadaStrings.tr("فشلت الاستعادة: ${err.message}", "Restore failed: ${err.message}"), android.widget.Toast.LENGTH_LONG).show()
+                            android.widget.Toast.makeText(
+                                context,
+                                SadaStrings.tr(
+                                    "فشلت الاستعادة: ${err.message}",
+                                    "Restore failed: ${err.message}"
+                                ),
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
                         }
                     }
-            }.start()
+                }.start()
+            }
         }
-    }
     val isOnlineUnlimited = onlineEnabled && onlineConnected
     val voicePlayback by VoiceNoteManager.playback.collectAsState()
     val transferProgress by ChatRepository.transferProgress.collectAsState()
@@ -392,7 +485,8 @@ fun ChatApp(
     val wfdPeers by WifiDirectManager.peers.collectAsState()
     val wfdStatus by WifiDirectManager.status.collectAsState()
 
-    val activeChatIdState = remember { mutableStateOf(initialChatId) }; var activeChatId by activeChatIdState
+    val activeChatIdState = remember { mutableStateOf(initialChatId) };
+    var activeChatId by activeChatIdState
     var searchQuery by remember { mutableStateOf("") }
     var showSearchBar by remember { mutableStateOf(false) }
     var isTacticalMode by remember { mutableStateOf(false) }
@@ -400,11 +494,14 @@ fun ChatApp(
     var appLockEnabled by remember { mutableStateOf(HardwareKeystore.isAppLockEnabled(context)) }
     var showSetPinDialog by remember { mutableStateOf(false) }
     var showDisablePinDialog by remember { mutableStateOf(false) }
-    val sendModeState = remember { mutableStateOf(SendTransportMode.LOCAL_DIRECT) }; var sendMode by sendModeState
+    val sendModeState = remember { mutableStateOf(SendTransportMode.LOCAL_DIRECT) };
+    var sendMode by sendModeState
     var messageText by remember { mutableStateOf("") }
-    val isRecordingState = remember { mutableStateOf(false) }; var isRecording by isRecordingState
+    val isRecordingState = remember { mutableStateOf(false) };
+    var isRecording by isRecordingState
     var recordCancelled by remember { mutableStateOf(false) }
-    val recordSecondsState = remember { mutableStateOf(0) }; var recordSeconds by recordSecondsState
+    val recordSecondsState = remember { mutableStateOf(0) };
+    var recordSeconds by recordSecondsState
     var isListening8Fsk by remember { mutableStateOf(false) }
     var permissionsGranted by remember { mutableStateOf(false) }
 
@@ -418,20 +515,28 @@ fun ChatApp(
     var showModeBar by remember { mutableStateOf(false) }
     var newPeerIdInput by remember { mutableStateOf("") }
     var newPeerNickInput by remember { mutableStateOf("") }
-    val renameTargetIdState = remember { mutableStateOf<String?>(null) }; var renameTargetId by renameTargetIdState
-    val renameInputState = remember { mutableStateOf("") }; var renameInput by renameInputState
+    val renameTargetIdState = remember { mutableStateOf<String?>(null) };
+    var renameTargetId by renameTargetIdState
+    val renameInputState = remember { mutableStateOf("") };
+    var renameInput by renameInputState
     var selectedMsg by remember { mutableStateOf<ChatMessage?>(null) }
-    val editMsgInputState = remember { mutableStateOf("") }; var editMsgInput by editMsgInputState
-    val forwardMsgContentState = remember { mutableStateOf<String?>(null) }; var forwardMsgContent by forwardMsgContentState
-    val fullScreenImageB64State = remember { mutableStateOf<String?>(null) }; var fullScreenImageB64 by fullScreenImageB64State
+    val editMsgInputState = remember { mutableStateOf("") };
+    var editMsgInput by editMsgInputState
+    val forwardMsgContentState = remember { mutableStateOf<String?>(null) };
+    var forwardMsgContent by forwardMsgContentState
+    val fullScreenImageB64State = remember { mutableStateOf<String?>(null) };
+    var fullScreenImageB64 by fullScreenImageB64State
     var fullScreenImageFile by remember { mutableStateOf<java.io.File?>(null) }
     var pendingImageUri by remember { mutableStateOf<Uri?>(null) }
-    val showAttachMenuState = remember { mutableStateOf(false) }; var showAttachMenu by showAttachMenuState
-    val showEmojiPickerState = remember { mutableStateOf(false) }; var showEmojiPicker by showEmojiPickerState
+    val showAttachMenuState = remember { mutableStateOf(false) };
+    var showAttachMenu by showAttachMenuState
+    val showEmojiPickerState = remember { mutableStateOf(false) };
+    var showEmojiPicker by showEmojiPickerState
     var showBatteryPrompt by remember {
         mutableStateOf(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                val pm = context.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
+                val pm =
+                    context.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
                 pm?.isIgnoringBatteryOptimizations(context.packageName) == false
             } else false
         )
@@ -498,8 +603,15 @@ fun ChatApp(
         if (rawIn.startsWith("GRP|")) {
             val gid = ChatRepository.joinGroupFromCode(context, rawIn)
             if (gid != null) {
-                if (gid.isNotBlank()) { activeChatId = gid }
-                BleManager.setStatus(SadaStrings.tr("تم الانضمام للمجموعة بنجاح", "Joined group successfully"))
+                if (gid.isNotBlank()) {
+                    activeChatId = gid
+                }
+                BleManager.setStatus(
+                    SadaStrings.tr(
+                        "تم الانضمام للمجموعة بنجاح",
+                        "Joined group successfully"
+                    )
+                )
                 return@hqr true
             }
             return@hqr false
@@ -510,108 +622,198 @@ fun ChatApp(
             val keyOk = if (splitIdx > 0) {
                 val kp = rawIn.substring(splitIdx + 1).trim().split('.')
                 val xPk = runCatching { Base64.decode(kp[0], Base64.NO_WRAP) }.getOrNull()
-                val edPk = kp.getOrNull(1)?.let { runCatching { Base64.decode(it, Base64.NO_WRAP) }.getOrNull() }
-                xPk != null && edPk != null && HardwareKeystore.savePeerKeysV5(context, clean, xPk, edPk)
+                val edPk = kp.getOrNull(1)
+                    ?.let { runCatching { Base64.decode(it, Base64.NO_WRAP) }.getOrNull() }
+                xPk != null && edPk != null && HardwareKeystore.savePeerKeysV5(
+                    context,
+                    clean,
+                    xPk,
+                    edPk
+                )
             } else false
             if (!keyOk) {
-                val msg = com.desertcomm.ui.SadaStrings.tr("⚠️ تم رفض QR: المفتاح لا يطابق $clean أو قديم (حدّث التطبيق لدى الطرف الآخر)", "⚠️ QR rejected: key mismatch or legacy QR")
+                val msg = com.desertcomm.ui.SadaStrings.tr(
+                    "⚠️ تم رفض QR: المفتاح لا يطابق $clean أو قديم (حدّث التطبيق لدى الطرف الآخر)",
+                    "⚠️ QR rejected: key mismatch or legacy QR"
+                )
                 BleManager.setStatus(msg)
                 android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
                 return@hqr false
             }
             ChatRepository.savePeer(context, clean)
             activeChatId = clean
-            BleManager.setStatus(SadaStrings.tr("تمت إضافة $clean عبر QR بنجاح", "Added $clean via QR"))
+            BleManager.setStatus(
+                SadaStrings.tr(
+                    "تمت إضافة $clean عبر QR بنجاح",
+                    "Added $clean via QR"
+                )
+            )
             return@hqr true
         } else {
-            val msg = com.desertcomm.ui.SadaStrings.tr("رمز QR غير تابع لـ Farlo", "Invalid Farlo QR code")
+            val msg = com.desertcomm.ui.SadaStrings.tr(
+                "رمز QR غير تابع لـ Farlo",
+                "Invalid Farlo QR code"
+            )
             BleManager.setStatus(msg)
             android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
             return@hqr false
         }
     }
-    val qrImagePickerLauncher = rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) {
-            val decoded = QrHelper.decodeQrFromUri(context, uri)?.trim()
-            if (decoded.isNullOrBlank()) {
-                val msg = com.desertcomm.ui.SadaStrings.tr("تعذّر قراءة رمز QR من الصورة", "Could not read QR code from image")
-                BleManager.setStatus(msg)
-                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
-            } else {
-                handleQrPayload(decoded)
+    val qrImagePickerLauncher =
+        rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetContent()) { uri ->
+            if (uri != null) {
+                val decoded = QrHelper.decodeQrFromUri(context, uri)?.trim()
+                if (decoded.isNullOrBlank()) {
+                    val msg = com.desertcomm.ui.SadaStrings.tr(
+                        "تعذّر قراءة رمز QR من الصورة",
+                        "Could not read QR code from image"
+                    )
+                    BleManager.setStatus(msg)
+                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT)
+                        .show()
+                } else {
+                    handleQrPayload(decoded)
+                }
             }
         }
-    }
     val qrScanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
         val rawIn = result.contents?.trim() ?: return@rememberLauncherForActivityResult
         if (handleQrPayload(rawIn)) {
             val scannedId = rawIn.substringBefore(':').trim().uppercase()
-            if (scannedId.startsWith("DC-") && HardwareKeystore.getPeerPublicKey(context, scannedId) != null) {
+            if (scannedId.startsWith("DC-") && HardwareKeystore.getPeerPublicKey(
+                    context,
+                    scannedId
+                ) != null
+            ) {
                 SafetyNumberHelper.setPeerVerified(context, scannedId, true)
             }
         }
     }
 
-    val mediaFilePickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-        val chat = activeChatId ?: return@rememberLauncherForActivityResult
-        if (uri == null) return@rememberLauncherForActivityResult
-        if (!isOnlineUnlimited) {
-            android.widget.Toast.makeText(context, SadaStrings.tr("إرسال الملفات والفيديو يتطلب تفعيل وضع الإنترنت", "Sending files/video requires Online mode"), android.widget.Toast.LENGTH_LONG).show()
-            return@rememberLauncherForActivityResult
-        }
-        Thread {
-            runCatching {
-                val (fileName, sizeBytes) = com.desertcomm.core.EncryptedMediaTransfer.getFileNameAndSize(context, uri)
-                val mime = context.contentResolver.getType(uri) ?: ""
-                val kind = when {
-                    mime.startsWith("image/") -> "HDIMG"
-                    mime.startsWith("video/") -> "VIDEO"
-                    mime.startsWith("audio/") -> "HDVOICE"
-                    else -> "FILE"
-                }
-                val maxMediaBytes = 14 * 1024 * 1024
-                if (sizeBytes > maxMediaBytes.toLong()) {
-                    android.os.Handler(android.os.Looper.getMainLooper()).post {
-                        android.widget.Toast.makeText(context, SadaStrings.tr("حجم الملف أكبر من الحد المسموح (14 MB)", "File exceeds 14 MB limit"), android.widget.Toast.LENGTH_LONG).show()
-                    }
-                    return@runCatching
-                }
-                val bytes = context.contentResolver.openInputStream(uri)?.use { ins ->
-                    val baos = java.io.ByteArrayOutputStream()
-                    val buf = ByteArray(16384)
-                    var total = 0
-                    while (true) {
-                        val n = ins.read(buf)
-                        if (n <= 0) break
-                        total += n
-                        if (total > maxMediaBytes) {
-                            android.os.Handler(android.os.Looper.getMainLooper()).post {
-                                android.widget.Toast.makeText(context, SadaStrings.tr("حجم الملف أكبر من الحد المسموح (14 MB)", "File exceeds 14 MB limit"), android.widget.Toast.LENGTH_LONG).show()
-                            }
-                            return@runCatching
-                        }
-                        baos.write(buf, 0, n)
-                    }
-                    baos.toByteArray()
-                } ?: error(SadaStrings.tr("تعذر قراءة الملف", "Could not read file"))
-                android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    android.widget.Toast.makeText(context, SadaStrings.tr("جاري تشفير ورفع: $fileName", "Encrypting & uploading: $fileName"), android.widget.Toast.LENGTH_SHORT).show()
-                }
-                val cleanBytes = if (kind == "HDIMG") { val bmp = com.desertcomm.core.ImageHelper.decodeSafeBitmap(bytes) ?: error(SadaStrings.tr("تعذر تجريد بيانات EXIF من الصورة — تم إلغاء الرفع لحمايتك", "Could not strip EXIF metadata — upload aborted")); val out = java.io.ByteArrayOutputStream(); try { if (!bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, out)) error("JPEG re-encode failed") } finally { bmp.recycle() }; out.toByteArray() } else bytes
-                ChatRepository.sendOnlineEncryptedMedia(context, chat, kind, cleanBytes, fileName, sendMode)
-            }.onFailure { err ->
-                android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    android.widget.Toast.makeText(context, SadaStrings.tr("فشل إرسال الملف: ${err.message}", "File send failed: ${err.message}"), android.widget.Toast.LENGTH_LONG).show()
-                }
+    val mediaFilePickerLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+            val chat = activeChatId ?: return@rememberLauncherForActivityResult
+            if (uri == null) return@rememberLauncherForActivityResult
+            if (!isOnlineUnlimited) {
+                android.widget.Toast.makeText(
+                    context,
+                    SadaStrings.tr(
+                        "إرسال الملفات والفيديو يتطلب تفعيل وضع الإنترنت",
+                        "Sending files/video requires Online mode"
+                    ),
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+                return@rememberLauncherForActivityResult
             }
-        }.start()
-    }
-
-    val imagePickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) {
-            pendingImageUri = uri
+            Thread {
+                runCatching {
+                    val (fileName, sizeBytes) = com.desertcomm.core.EncryptedMediaTransfer.getFileNameAndSize(
+                        context,
+                        uri
+                    )
+                    val mime = context.contentResolver.getType(uri) ?: ""
+                    val kind = when {
+                        mime.startsWith("image/") -> "HDIMG"
+                        mime.startsWith("video/") -> "VIDEO"
+                        mime.startsWith("audio/") -> "HDVOICE"
+                        else -> "FILE"
+                    }
+                    val maxMediaBytes = 14 * 1024 * 1024
+                    if (sizeBytes > maxMediaBytes.toLong()) {
+                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            android.widget.Toast.makeText(
+                                context,
+                                SadaStrings.tr(
+                                    "حجم الملف أكبر من الحد المسموح (14 MB)",
+                                    "File exceeds 14 MB limit"
+                                ),
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
+                        }
+                        return@runCatching
+                    }
+                    val bytes = context.contentResolver.openInputStream(uri)?.use { ins ->
+                        val baos = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(16384)
+                        var total = 0
+                        while (true) {
+                            val n = ins.read(buf)
+                            if (n <= 0) break
+                            total += n
+                            if (total > maxMediaBytes) {
+                                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        SadaStrings.tr(
+                                            "حجم الملف أكبر من الحد المسموح (14 MB)",
+                                            "File exceeds 14 MB limit"
+                                        ),
+                                        android.widget.Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                                return@runCatching
+                            }
+                            baos.write(buf, 0, n)
+                        }
+                        baos.toByteArray()
+                    } ?: error(SadaStrings.tr("تعذر قراءة الملف", "Could not read file"))
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        android.widget.Toast.makeText(
+                            context,
+                            SadaStrings.tr(
+                                "جاري تشفير ورفع: $fileName",
+                                "Encrypting & uploading: $fileName"
+                            ),
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    val cleanBytes = if (kind == "HDIMG") {
+                        val bmp = com.desertcomm.core.ImageHelper.decodeSafeBitmap(bytes) ?: error(
+                            SadaStrings.tr(
+                                "تعذر تجريد بيانات EXIF من الصورة — تم إلغاء الرفع لحمايتك",
+                                "Could not strip EXIF metadata — upload aborted"
+                            )
+                        );
+                        val out = java.io.ByteArrayOutputStream(); try {
+                            if (!bmp.compress(
+                                    android.graphics.Bitmap.CompressFormat.JPEG,
+                                    92,
+                                    out
+                                )
+                            ) error("JPEG re-encode failed")
+                        } finally {
+                            bmp.recycle()
+                        }; out.toByteArray()
+                    } else bytes
+                    ChatRepository.sendOnlineEncryptedMedia(
+                        context,
+                        chat,
+                        kind,
+                        cleanBytes,
+                        fileName,
+                        sendMode
+                    )
+                }.onFailure { err ->
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        android.widget.Toast.makeText(
+                            context,
+                            SadaStrings.tr(
+                                "فشل إرسال الملف: ${err.message}",
+                                "File send failed: ${err.message}"
+                            ),
+                            android.widget.Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }.start()
         }
-    }
+
+    val imagePickerLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+            if (uri != null) {
+                pendingImageUri = uri
+            }
+        }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -619,7 +821,12 @@ fun ChatApp(
         permissionsGranted = results.values.all { it }
         ChatRepository.startEngine(context)
         startFgService(isTacticalMode)
-        if (!permissionsGranted) BleManager.setStatus(SadaStrings.tr("يعمل أونلاين — امنح البلوتوث للعمل بدون إنترنت", "Online ready — grant Bluetooth for off-grid mode"))
+        if (!permissionsGranted) BleManager.setStatus(
+            SadaStrings.tr(
+                "يعمل أونلاين — امنح البلوتوث للعمل بدون إنترنت",
+                "Online ready — grant Bluetooth for off-grid mode"
+            )
+        )
     }
 
     LaunchedEffect(Unit) {
@@ -633,8 +840,15 @@ fun ChatApp(
     }
 
     val isSecure = bleState == BleState.CONNECTED_SECURE && ChatRepository.sessionKey != null
-    val displayStatus = packetProgress?.let { (s, t) -> SadaStrings.tr("جاري الإرسال $s/$t...", "Sending $s/$t...") } ?: bleStatusText
-    val allChatIds = (groups.keys + savedPeers + conversations.keys).filterNot { it.startsWith("FARLO-") }.distinct()
+    val displayStatus = packetProgress?.let { (s, t) ->
+        SadaStrings.tr(
+            "جاري الإرسال $s/$t...",
+            "Sending $s/$t..."
+        )
+    } ?: bleStatusText
+    val allChatIds =
+        (groups.keys + savedPeers + conversations.keys).filterNot { it.startsWith("FARLO-") }
+            .distinct()
 
     // ===================== الحوارات (Dialogs) =====================
     if (showSettingsDialog) {
@@ -655,7 +869,9 @@ fun ChatApp(
             torStatus = torStatus,
             onTorProxyChange = { torProxyEnabled = it },
             isTacticalMode = isTacticalMode,
-            onTacticalModeChange = { isTacticalMode = it; if (permissionsGranted) startFgService(it) },
+            onTacticalModeChange = {
+                isTacticalMode = it; if (permissionsGranted) startFgService(it)
+            },
             permissionsGranted = permissionsGranted,
             sendMode = sendMode,
             stratum = stratum,
@@ -671,10 +887,16 @@ fun ChatApp(
         )
     }
     if (showSetPinDialog) {
-        SetPinDialog(context = context, onDismiss = { showSetPinDialog = false }, onPinEnabled = { appLockEnabled = true; showSetPinDialog = false })
+        SetPinDialog(
+            context = context,
+            onDismiss = { showSetPinDialog = false },
+            onPinEnabled = { appLockEnabled = true; showSetPinDialog = false })
     }
     if (showDisablePinDialog) {
-        DisablePinDialog(context = context, onDismiss = { showDisablePinDialog = false }, onPinDisabled = { appLockEnabled = false; showDisablePinDialog = false })
+        DisablePinDialog(
+            context = context,
+            onDismiss = { showDisablePinDialog = false },
+            onPinDisabled = { appLockEnabled = false; showDisablePinDialog = false })
     }
 
     if (showChatInfoDialog && activeChatId != null) {
@@ -705,7 +927,20 @@ fun ChatApp(
         )
     }
     if (showQrSourceDialog) {
-        QrSourceDialog(onDismiss = { showQrSourceDialog = false }, onScanCamera = { showQrSourceDialog = false; val opts = ScanOptions().apply { setPrompt(SadaStrings.tr("امسح رمز QR لإضافة صديق أو مجموعة", "Scan QR to add friend or group")); setBeepEnabled(true); setOrientationLocked(false) }; qrScanLauncher.launch(opts) }, onImportImage = { showQrSourceDialog = false; qrImagePickerLauncher.launch("image/*") })
+        QrSourceDialog(
+            onDismiss = { showQrSourceDialog = false },
+            onScanCamera = {
+                showQrSourceDialog = false;
+                val opts = ScanOptions().apply {
+                    setPrompt(
+                        SadaStrings.tr(
+                            "امسح رمز QR لإضافة صديق أو مجموعة",
+                            "Scan QR to add friend or group"
+                        )
+                    ); setBeepEnabled(true); setOrientationLocked(false)
+                }; qrScanLauncher.launch(opts)
+            },
+            onImportImage = { showQrSourceDialog = false; qrImagePickerLauncher.launch("image/*") })
     }
     if (showMyQrDialog) {
         MyQrDialog(context = context, myId = myId, onDismiss = { showMyQrDialog = false })
@@ -717,70 +952,210 @@ fun ChatApp(
         var addChatError by remember { mutableStateOf<String?>(null) }
         AlertDialog(
             onDismissRequest = { showAddChatDialog = false },
-            title = { Text(if (createGroupMode) SadaStrings.tr("إنشاء مجموعة مشفرة", "New Encrypted Group") else SadaStrings.tr("محادثة جديدة", "New Chat"), fontWeight = FontWeight.Bold) },
+            title = {
+                Text(
+                    if (createGroupMode) SadaStrings.tr(
+                        "إنشاء مجموعة مشفرة",
+                        "New Encrypted Group"
+                    ) else SadaStrings.tr("محادثة جديدة", "New Chat"), fontWeight = FontWeight.Bold
+                )
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    val fieldColors = TextFieldDefaults.colors(focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.78f), unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f), focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent)
-                    Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f), modifier = Modifier.fillMaxWidth()) {
-                        Row(Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Surface(shape = RoundedCornerShape(10.dp), color = if (!createGroupMode) MaterialTheme.colorScheme.primary else Color.Transparent, modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable { createGroupMode = false; addChatError = null }) { Box(Modifier.padding(vertical = 9.dp), contentAlignment = Alignment.Center) { Text(SadaStrings.tr("شخص", "Person"), color = if (!createGroupMode) Color.White else MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold) } }
-                            Surface(shape = RoundedCornerShape(10.dp), color = if (createGroupMode) MaterialTheme.colorScheme.primary else Color.Transparent, modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable { createGroupMode = true; addChatError = null }) { Box(Modifier.padding(vertical = 9.dp), contentAlignment = Alignment.Center) { Text(SadaStrings.tr("مجموعة", "Group"), color = if (createGroupMode) Color.White else MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold) } }
+                    val fieldColors = TextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.78f),
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(
+                            alpha = 0.55f
+                        ),
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (!createGroupMode) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
+                                    .clickable { createGroupMode = false; addChatError = null }) {
+                                Box(
+                                    Modifier.padding(vertical = 9.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        SadaStrings.tr("شخص", "Person"),
+                                        color = if (!createGroupMode) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (createGroupMode) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
+                                    .clickable { createGroupMode = true; addChatError = null }) {
+                                Box(
+                                    Modifier.padding(vertical = 9.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        SadaStrings.tr("مجموعة", "Group"),
+                                        color = if (createGroupMode) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
                         }
                     }
                     if (createGroupMode) {
-                        TextField(value = newGroupNameInput, onValueChange = { newGroupNameInput = it; addChatError = null }, placeholder = { Text(SadaStrings.tr("اسم المجموعة (مثال: العائلة)", "Group name (e.g. Family)")) }, singleLine = true, shape = RoundedCornerShape(14.dp), colors = fieldColors, modifier = Modifier.fillMaxWidth())
+                        TextField(
+                            value = newGroupNameInput,
+                            onValueChange = { newGroupNameInput = it; addChatError = null },
+                            placeholder = {
+                                Text(
+                                    SadaStrings.tr(
+                                        "اسم المجموعة (مثال: العائلة)",
+                                        "Group name (e.g. Family)"
+                                    )
+                                )
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = fieldColors,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     } else {
-                        TextField(value = newPeerIdInput, onValueChange = { newPeerIdInput = it.trim(); addChatError = null }, placeholder = { Text(SadaStrings.tr("كود الدعوة الكامل (DC-...:key)", "Full invite code (DC-...:key)")) }, singleLine = true, shape = RoundedCornerShape(14.dp), colors = fieldColors, modifier = Modifier.fillMaxWidth())
-                        TextField(value = newPeerNickInput, onValueChange = { newPeerNickInput = it }, placeholder = { Text(SadaStrings.tr("الاسم المستعار (اختياري)", "Nickname (optional)")) }, singleLine = true, shape = RoundedCornerShape(14.dp), colors = fieldColors, modifier = Modifier.fillMaxWidth())
+                        TextField(
+                            value = newPeerIdInput,
+                            onValueChange = { newPeerIdInput = it.trim(); addChatError = null },
+                            placeholder = {
+                                Text(
+                                    SadaStrings.tr(
+                                        "كود الدعوة الكامل (DC-...:key)",
+                                        "Full invite code (DC-...:key)"
+                                    )
+                                )
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = fieldColors,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        TextField(
+                            value = newPeerNickInput,
+                            onValueChange = { newPeerNickInput = it },
+                            placeholder = {
+                                Text(
+                                    SadaStrings.tr(
+                                        "الاسم المستعار (اختياري)",
+                                        "Nickname (optional)"
+                                    )
+                                )
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = fieldColors,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
                     addChatError?.let { err ->
-                        Text(err, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                        Text(
+                            err,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
                     }
                 }
             },
             confirmButton = {
                 Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = Color.White),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = Color.White
+                    ),
                     onClick = {
                         if (createGroupMode) {
                             if (newGroupNameInput.isNotBlank()) {
                                 val gid = ChatRepository.createGroup(context, newGroupNameInput)
-                                if (gid.isNotBlank()) { activeChatId = gid }
+                                if (gid.isNotBlank()) {
+                                    activeChatId = gid
+                                }
                                 showAddChatDialog = false
                                 newGroupNameInput = ""
                             } else {
-                                addChatError = SadaStrings.tr("أدخل اسم المجموعة أولاً", "Enter a group name first")
+                                addChatError = SadaStrings.tr(
+                                    "أدخل اسم المجموعة أولاً",
+                                    "Enter a group name first"
+                                )
                             }
                         } else {
                             val rawIn = newPeerIdInput.trim()
                             if (rawIn.startsWith("GRP|")) {
-                                ChatRepository.joinGroupFromCode(context, rawIn)?.let { activeChatId = it }
+                                ChatRepository.joinGroupFromCode(context, rawIn)
+                                    ?.let { activeChatId = it }
                                 showAddChatDialog = false
                                 newPeerIdInput = ""
                                 return@Button
                             }
                             val splitIdx = rawIn.indexOf(':')
-                            val clean = (if (splitIdx > 0) rawIn.substring(0, splitIdx) else rawIn).trim().uppercase()
+                            val clean =
+                                (if (splitIdx > 0) rawIn.substring(0, splitIdx) else rawIn).trim()
+                                    .uppercase()
                             if (!clean.startsWith("DC-")) {
-                                addChatError = SadaStrings.tr("أدخل كود دعوة صحيح يبدأ بـ DC-", "Enter a valid invite code starting with DC-")
+                                addChatError = SadaStrings.tr(
+                                    "أدخل كود دعوة صحيح يبدأ بـ DC-",
+                                    "Enter a valid invite code starting with DC-"
+                                )
                                 return@Button
                             }
-                            val alreadyHasKeys = HardwareKeystore.getPeerPublicKey(context, clean) != null && HardwareKeystore.getPeerEdKey(context, clean) != null
+                            val alreadyHasKeys = HardwareKeystore.getPeerPublicKey(
+                                context,
+                                clean
+                            ) != null && HardwareKeystore.getPeerEdKey(context, clean) != null
                             val keyOk = if (splitIdx > 0) {
                                 val kp = rawIn.substring(splitIdx + 1).trim().split(".", limit = 2)
-                                val xPk = runCatching { Base64.decode(kp[0], Base64.NO_WRAP) }.getOrNull()
-                                val edPk = kp.getOrNull(1)?.let { runCatching { Base64.decode(it, Base64.NO_WRAP) }.getOrNull() }
-                                xPk != null && edPk != null && HardwareKeystore.savePeerKeysV5(context, clean, xPk, edPk)
+                                val xPk =
+                                    runCatching { Base64.decode(kp[0], Base64.NO_WRAP) }.getOrNull()
+                                val edPk = kp.getOrNull(1)?.let {
+                                    runCatching {
+                                        Base64.decode(
+                                            it,
+                                            Base64.NO_WRAP
+                                        )
+                                    }.getOrNull()
+                                }
+                                xPk != null && edPk != null && HardwareKeystore.savePeerKeysV5(
+                                    context,
+                                    clean,
+                                    xPk,
+                                    edPk
+                                )
                             } else alreadyHasKeys
                             if (!keyOk) {
                                 addChatError = if (splitIdx <= 0) {
-                                    SadaStrings.tr("هذا الرقم بدون مفاتيح التشفير — اطلب «مشاركة جهة الاتصال» أو امسح كود الـ QR", "Missing encryption keys — ask for a Share Contact code or scan QR")
+                                    SadaStrings.tr(
+                                        "هذا الرقم بدون مفاتيح التشفير — اطلب «مشاركة جهة الاتصال» أو امسح كود الـ QR",
+                                        "Missing encryption keys — ask for a Share Contact code or scan QR"
+                                    )
                                 } else {
-                                    SadaStrings.tr("الكود غير صالح أو يختلف عن المفتاح المثبّت مسبقاً", "Invalid code or conflicts with pinned key")
+                                    SadaStrings.tr(
+                                        "الكود غير صالح أو يختلف عن المفتاح المثبّت مسبقاً",
+                                        "Invalid code or conflicts with pinned key"
+                                    )
                                 }
                             } else {
                                 ChatRepository.savePeer(context, clean)
-                                if (newPeerNickInput.isNotBlank()) ChatRepository.setNickname(context, clean, newPeerNickInput)
+                                if (newPeerNickInput.isNotBlank()) ChatRepository.setNickname(
+                                    context,
+                                    clean,
+                                    newPeerNickInput
+                                )
                                 activeChatId = clean
                                 showAddChatDialog = false
                                 newPeerIdInput = ""
@@ -788,9 +1163,20 @@ fun ChatApp(
                             }
                         }
                     }
-                ) { Text(if (createGroupMode) SadaStrings.tr("إنشاء", "Create") else SadaStrings.tr("بدء", "Start"), color = Color.White, fontWeight = FontWeight.Bold) }
+                ) {
+                    Text(
+                        if (createGroupMode) SadaStrings.tr("إنشاء", "Create") else SadaStrings.tr(
+                            "بدء",
+                            "Start"
+                        ), color = Color.White, fontWeight = FontWeight.Bold
+                    )
+                }
             },
-            dismissButton = { TextButton(onClick = { showAddChatDialog = false }) { Text(SadaStrings.current().cancel) } }
+            dismissButton = {
+                TextButton(onClick = {
+                    showAddChatDialog = false
+                }) { Text(SadaStrings.current().cancel) }
+            }
         )
     }
 
@@ -802,7 +1188,14 @@ fun ChatApp(
                 OutlinedTextField(
                     value = renameInput,
                     onValueChange = { renameInput = it },
-                    label = { Text(SadaStrings.tr("الاسم المستعار لـ $target", "Nickname for $target")) },
+                    label = {
+                        Text(
+                            SadaStrings.tr(
+                                "الاسم المستعار لـ $target",
+                                "Nickname for $target"
+                            )
+                        )
+                    },
                     singleLine = true
                 )
             },
@@ -812,17 +1205,27 @@ fun ChatApp(
                     renameTargetId = null
                 }) { Text(SadaStrings.tr("حفظ", "Save")) }
             },
-            dismissButton = { TextButton(onClick = { renameTargetId = null }) { Text(SadaStrings.current().cancel) } }
+            dismissButton = {
+                TextButton(onClick = {
+                    renameTargetId = null
+                }) { Text(SadaStrings.current().cancel) }
+            }
         )
     }
 
-    val editingMsgTargetState = remember { mutableStateOf<com.desertcomm.core.ChatMessage?>(null) }; var editingMsgTarget by editingMsgTargetState
+    val editingMsgTargetState = remember { mutableStateOf<com.desertcomm.core.ChatMessage?>(null) };
+    var editingMsgTarget by editingMsgTargetState
     editingMsgTarget?.let { emsg ->
         val chatIdNow = activeChatId
         if (chatIdNow != null) {
             AlertDialog(
                 onDismissRequest = { editingMsgTarget = null },
-                title = { Text(SadaStrings.tr("تعديل الرسالة", "Edit Message"), fontWeight = FontWeight.Bold) },
+                title = {
+                    Text(
+                        SadaStrings.tr("تعديل الرسالة", "Edit Message"),
+                        fontWeight = FontWeight.Bold
+                    )
+                },
                 text = {
                     OutlinedTextField(
                         value = editMsgInput,
@@ -833,14 +1236,35 @@ fun ChatApp(
                 },
                 confirmButton = {
                     Button(
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = Color.White),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = Color.White
+                        ),
                         onClick = {
-                            ChatRepository.editSentMessage(context, chatIdNow, emsg.uid, editMsgInput, sendMode)
+                            ChatRepository.editSentMessage(
+                                context,
+                                chatIdNow,
+                                emsg.uid,
+                                editMsgInput,
+                                sendMode
+                            )
                             editingMsgTarget = null
                         }
-                    ) { Text(SadaStrings.tr("حفظ", "Save"), color = Color.White, fontWeight = FontWeight.Bold) }
+                    ) {
+                        Text(
+                            SadaStrings.tr("حفظ", "Save"),
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 },
-                dismissButton = { TextButton(onClick = { editingMsgTarget = null }) { Text(SadaStrings.current().cancel) } }
+                dismissButton = {
+                    TextButton(onClick = { editingMsgTarget = null }) {
+                        Text(
+                            SadaStrings.current().cancel
+                        )
+                    }
+                }
             )
         }
     }
@@ -858,18 +1282,33 @@ fun ChatApp(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        ChatRepository.forwardMessage(context, destId, contentToForward, sendMode)
-                                        BleManager.setStatus(SadaStrings.tr("تمت إعادة التوجيه إلى ${nicknames[destId] ?: destId}", "Forwarded to ${nicknames[destId] ?: destId}"))
+                                        ChatRepository.forwardMessage(
+                                            context,
+                                            destId,
+                                            contentToForward,
+                                            sendMode
+                                        )
+                                        BleManager.setStatus(
+                                            SadaStrings.tr(
+                                                "تمت إعادة التوجيه إلى ${nicknames[destId] ?: destId}",
+                                                "Forwarded to ${nicknames[destId] ?: destId}"
+                                            )
+                                        )
                                         forwardMsgContent = null
                                     }
                                     .padding(vertical = 10.dp, horizontal = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Box(
-                                    modifier = Modifier.size(36.dp).clip(CircleShape).background(avatarBrushFor(destId)),
+                                    modifier = Modifier.size(36.dp).clip(CircleShape)
+                                        .background(avatarBrushFor(destId)),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Text((nicknames[destId] ?: destId).take(2), color = Color.White, style = MaterialTheme.typography.labelMedium)
+                                    Text(
+                                        (nicknames[destId] ?: destId).take(2),
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
                                 }
                                 Spacer(Modifier.width(10.dp))
                                 Text(nicknames[destId] ?: destId, fontWeight = FontWeight.Medium)
@@ -879,7 +1318,11 @@ fun ChatApp(
                 }
             },
             confirmButton = {},
-            dismissButton = { TextButton(onClick = { forwardMsgContent = null }) { Text(SadaStrings.current().cancel) } }
+            dismissButton = {
+                TextButton(onClick = {
+                    forwardMsgContent = null
+                }) { Text(SadaStrings.current().cancel) }
+            }
         )
     }
 
@@ -903,7 +1346,11 @@ fun ChatApp(
                     EncryptedBackupManager.exportEncryptedBackup(context, pwd)
                         .onFailure { err ->
                             android.os.Handler(android.os.Looper.getMainLooper()).post {
-                                android.widget.Toast.makeText(context, "فشل التصدير: ${err.message}", android.widget.Toast.LENGTH_LONG).show()
+                                android.widget.Toast.makeText(
+                                    context,
+                                    "فشل التصدير: ${err.message}",
+                                    android.widget.Toast.LENGTH_LONG
+                                ).show()
                             }
                         }
                 }.start()
@@ -939,19 +1386,42 @@ fun ChatApp(
     if (showSafetyDialog && activeChatId != null) {
         val targetChat = activeChatId!!
         val targetName = nicknames[targetChat] ?: targetChat
-        val snInfo = remember(targetChat, safetyRefreshTick) { SafetyNumberHelper.compute(context, myId, targetChat) }
+        val snInfo = remember(targetChat, safetyRefreshTick) {
+            SafetyNumberHelper.compute(
+                context,
+                myId,
+                targetChat
+            )
+        }
         SafetyNumberDialog(
             peerName = targetName,
             info = snInfo,
             onToggleVerify = {
                 SafetyNumberHelper.setPeerVerified(context, targetChat, !snInfo.isVerified)
                 safetyRefreshTick++
-                android.widget.Toast.makeText(context, if (!snInfo.isVerified) SadaStrings.tr("تم توثيق $targetName ✓", "Verified $targetName ✓") else SadaStrings.tr("تم إلغاء التوثيق", "Verification removed"), android.widget.Toast.LENGTH_SHORT).show()
+                android.widget.Toast.makeText(
+                    context,
+                    if (!snInfo.isVerified) SadaStrings.tr(
+                        "تم توثيق $targetName ✓",
+                        "Verified $targetName ✓"
+                    ) else SadaStrings.tr("تم إلغاء التوثيق", "Verification removed"),
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
             },
             onCopy = {
                 val cm = context.getSystemService(ClipboardManager::class.java)
-                val clip = ClipData.newPlainText("SafetyNumber", snInfo.formattedDigits); if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) { clip.description.extras = android.os.PersistableBundle().apply { putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true) } }; cm?.setPrimaryClip(clip)
-                android.widget.Toast.makeText(context, SadaStrings.tr("تم نسخ رقم الأمان", "Safety number copied"), android.widget.Toast.LENGTH_SHORT).show()
+                val clip = ClipData.newPlainText(
+                    "SafetyNumber",
+                    snInfo.formattedDigits
+                ); if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                clip.description.extras = android.os.PersistableBundle()
+                    .apply { putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true) }
+            }; cm?.setPrimaryClip(clip)
+                android.widget.Toast.makeText(
+                    context,
+                    SadaStrings.tr("تم نسخ رقم الأمان", "Safety number copied"),
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
             },
             onDismiss = { showSafetyDialog = false }
         )
@@ -980,7 +1450,11 @@ fun ChatApp(
     if (fullScreenImageB64 != null || fullScreenImageFile != null) {
         val bmp = remember(fullScreenImageB64, fullScreenImageFile) {
             when {
-                fullScreenImageFile != null -> runCatching { fullScreenImageFile!!.takeIf { it.length() in 1..(25L * 1024L * 1024L) }?.let { ImageHelper.decodeSafeBitmap(it.readBytes()) } }.getOrNull()
+                fullScreenImageFile != null -> runCatching {
+                    fullScreenImageFile!!.takeIf { it.length() in 1..(25L * 1024L * 1024L) }
+                        ?.let { ImageHelper.decodeSafeBitmap(it.readBytes()) }
+                }.getOrNull()
+
                 fullScreenImageB64 != null -> ImageHelper.decodeBase64ToBitmap(fullScreenImageB64!!)
                 else -> null
             }
@@ -1035,14 +1509,20 @@ fun ChatApp(
                                 if (f != null) MediaActionsHelper.saveToDownloads(context, f)
                                 else MediaActionsHelper.saveBitmapToDownloads(context, bmp)
                             },
-                            modifier = Modifier.size(42.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f))
+                            modifier = Modifier.size(42.dp).clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.6f))
                         ) {
-                            Icon(Icons.Filled.Download, contentDescription = "حفظ", tint = Color.White)
+                            Icon(
+                                Icons.Filled.Download,
+                                contentDescription = "حفظ",
+                                tint = Color.White
+                            )
                         }
                     }
                     IconButton(
                         onClick = { fullScreenImageB64 = null; fullScreenImageFile = null },
-                        modifier = Modifier.size(42.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f))
+                        modifier = Modifier.size(42.dp).clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.6f))
                     ) {
                         Icon(Icons.Filled.Close, contentDescription = "إغلاق", tint = Color.White)
                     }
@@ -1072,17 +1552,23 @@ fun ChatApp(
                 }
                 IconButton(
                     onClick = { pendingImageUri = null },
-                    modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(14.dp).size(42.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f))
+                    modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(14.dp)
+                        .size(42.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f))
                 ) {
                     Icon(Icons.Filled.Close, contentDescription = "إلغاء", tint = Color.White)
                 }
                 Row(
-                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().fillMaxWidth().background(Color.Black.copy(alpha = 0.78f)).padding(horizontal = 16.dp, vertical = 14.dp),
+                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
+                        .fillMaxWidth().background(Color.Black.copy(alpha = 0.78f))
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        if (isOnlineUnlimited) SadaStrings.tr("إرسال بدقة عالية HD (مشفر)", "Send HD (Encrypted)") else SadaStrings.tr("إرسال مضغوط للراديو", "Send Compressed (Off-Grid)"),
+                        if (isOnlineUnlimited) SadaStrings.tr(
+                            "إرسال بدقة عالية HD (مشفر)",
+                            "Send HD (Encrypted)"
+                        ) else SadaStrings.tr("إرسال مضغوط للراديو", "Send Compressed (Off-Grid)"),
                         color = Color.White.copy(alpha = 0.85f),
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -1095,36 +1581,82 @@ fun ChatApp(
                                 Thread {
                                     if (isOnlineUnlimited) {
                                         runCatching {
-                                            val rawBmp = ImageHelper.readUriBounded(context, selected)?.let { ImageHelper.decodeSafeBitmap(it) }
-                                                ?: error("تعذر فتح الصورة")
+                                            val rawBmp =
+                                                ImageHelper.readUriBounded(context, selected)
+                                                    ?.let { ImageHelper.decodeSafeBitmap(it) }
+                                                    ?: error("تعذر فتح الصورة")
                                             val maxDim = 1600
-                                            val scale = minOf(1f, maxDim.toFloat() / maxOf(rawBmp.width, rawBmp.height).coerceAtLeast(1))
+                                            val scale = minOf(
+                                                1f,
+                                                maxDim.toFloat() / maxOf(
+                                                    rawBmp.width,
+                                                    rawBmp.height
+                                                ).coerceAtLeast(1)
+                                            )
                                             val finalBmp = if (scale < 1f) {
-                                                android.graphics.Bitmap.createScaledBitmap(rawBmp, (rawBmp.width * scale).toInt().coerceAtLeast(1), (rawBmp.height * scale).toInt().coerceAtLeast(1), true)
+                                                android.graphics.Bitmap.createScaledBitmap(
+                                                    rawBmp,
+                                                    (rawBmp.width * scale).toInt().coerceAtLeast(1),
+                                                    (rawBmp.height * scale).toInt()
+                                                        .coerceAtLeast(1),
+                                                    true
+                                                )
                                             } else rawBmp
                                             val out = java.io.ByteArrayOutputStream()
-                                            finalBmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, out)
+                                            finalBmp.compress(
+                                                android.graphics.Bitmap.CompressFormat.JPEG,
+                                                85,
+                                                out
+                                            )
                                             val bytes = out.toByteArray()
-                                            ChatRepository.sendOnlineEncryptedMedia(context, chat, "HDIMG", bytes, "photo_${System.currentTimeMillis()}.jpg", sendMode)
+                                            ChatRepository.sendOnlineEncryptedMedia(
+                                                context,
+                                                chat,
+                                                "HDIMG",
+                                                bytes,
+                                                "photo_${System.currentTimeMillis()}.jpg",
+                                                sendMode
+                                            )
                                         }.onFailure { err ->
-                                            android.os.Handler(android.os.Looper.getMainLooper()).post {
-                                                android.widget.Toast.makeText(context, "فشل إرسال الصورة: ${err.message}", android.widget.Toast.LENGTH_LONG).show()
-                                            }
+                                            android.os.Handler(android.os.Looper.getMainLooper())
+                                                .post {
+                                                    android.widget.Toast.makeText(
+                                                        context,
+                                                        "فشل إرسال الصورة: ${err.message}",
+                                                        android.widget.Toast.LENGTH_LONG
+                                                    ).show()
+                                                }
                                         }
                                     } else {
                                         ImageHelper.compressUriToBase64(context, selected)
-                                            .onSuccess { b64 -> ChatRepository.sendImageBase64(context, chat, b64, sendMode) }
+                                            .onSuccess { b64 ->
+                                                ChatRepository.sendImageBase64(
+                                                    context,
+                                                    chat,
+                                                    b64,
+                                                    sendMode
+                                                )
+                                            }
                                             .onFailure { err ->
-                                                android.os.Handler(android.os.Looper.getMainLooper()).post {
-                                                    android.widget.Toast.makeText(context, "فشل ضغط الصورة: ${err.message}", android.widget.Toast.LENGTH_LONG).show()
-                                                }
+                                                android.os.Handler(android.os.Looper.getMainLooper())
+                                                    .post {
+                                                        android.widget.Toast.makeText(
+                                                            context,
+                                                            "فشل ضغط الصورة: ${err.message}",
+                                                            android.widget.Toast.LENGTH_LONG
+                                                        ).show()
+                                                    }
                                             }
                                     }
                                 }.start()
                             }
                         }
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(
+                            Icons.AutoMirrored.Filled.Send,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
                         Spacer(Modifier.width(6.dp))
                         Text(SadaStrings.current().send)
                     }
@@ -1141,7 +1673,9 @@ fun ChatApp(
             homeTab = homeTab,
             onHomeTabChange = { homeTab = it },
             showSearchBar = showSearchBar,
-            onToggleSearchBar = { showSearchBar = !showSearchBar; if (!showSearchBar) searchQuery = "" },
+            onToggleSearchBar = {
+                showSearchBar = !showSearchBar; if (!showSearchBar) searchQuery = ""
+            },
             searchQuery = searchQuery,
             onSearchQueryChange = { searchQuery = it },
             allChatIds = allChatIds,
@@ -1163,7 +1697,13 @@ fun ChatApp(
             onOpenSettings = { showSettingsDialog = true },
             onOpenAddChat = { showAddChatDialog = true },
             onOpenChat = { activeChatId = it },
-            onConnectNearbyPeer = { id -> val np = peers.firstOrNull { it.id == id }; if (np != null && !isSecure && bleState != BleState.CONNECTING) BleManager.connectToDevice(context, np.device) }
+            onConnectNearbyPeer = { id ->
+                val np =
+                    peers.firstOrNull { it.id == id }; if (np != null && !isSecure && bleState != BleState.CONNECTING) BleManager.connectToDevice(
+                context,
+                np.device
+            )
+            }
         )
     } else {
         ChatScreen(

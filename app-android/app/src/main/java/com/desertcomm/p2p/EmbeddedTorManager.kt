@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.ServiceConnection
-import android.os.Build
 import android.os.IBinder
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,7 +16,8 @@ object EmbeddedTorManager {
     private val _status = MutableStateFlow("OFF")
     val status: StateFlow<String> = _status.asStateFlow()
 
-    @Volatile var socksPort: Int = 9050
+    @Volatile
+    var socksPort: Int = 9050
         private set
 
     private val torNoLeakDns = object : okhttp3.Dns {
@@ -25,24 +25,47 @@ object EmbeddedTorManager {
             listOf(java.net.InetAddress.getByAddress(hostname, byteArrayOf(0, 0, 0, 0)))
     }
 
-    fun applyTorNoLeakSocks(builder: okhttp3.OkHttpClient.Builder, port: Int): okhttp3.OkHttpClient.Builder {
-        val socksProxy = java.net.Proxy(java.net.Proxy.Type.SOCKS, java.net.InetSocketAddress("127.0.0.1", port))
+    fun applyTorNoLeakSocks(
+        builder: okhttp3.OkHttpClient.Builder,
+        port: Int
+    ): okhttp3.OkHttpClient.Builder {
+        val socksProxy =
+            java.net.Proxy(java.net.Proxy.Type.SOCKS, java.net.InetSocketAddress("127.0.0.1", port))
         val sf = object : javax.net.SocketFactory() {
             private fun unresolvedSocket(): java.net.Socket = object : java.net.Socket(socksProxy) {
                 override fun connect(endpoint: java.net.SocketAddress?, timeout: Int) {
                     val target = if (endpoint is java.net.InetSocketAddress) {
-                        java.net.InetSocketAddress.createUnresolved(endpoint.hostString, endpoint.port)
+                        java.net.InetSocketAddress.createUnresolved(
+                            endpoint.hostString,
+                            endpoint.port
+                        )
                     } else endpoint
                     super.connect(target, timeout)
                 }
             }
+
             override fun createSocket(): java.net.Socket = unresolvedSocket()
-            override fun createSocket(host: String, p: Int): java.net.Socket = unresolvedSocket().apply {
-                connect(java.net.InetSocketAddress.createUnresolved(host, p))
-            }
-            override fun createSocket(host: String, p: Int, localHost: java.net.InetAddress, localPort: Int): java.net.Socket = createSocket(host, p)
-            override fun createSocket(host: java.net.InetAddress, p: Int): java.net.Socket = createSocket(host.hostName, p)
-            override fun createSocket(address: java.net.InetAddress, p: Int, localAddress: java.net.InetAddress, localPort: Int): java.net.Socket = createSocket(address.hostName, p)
+            override fun createSocket(host: String, p: Int): java.net.Socket =
+                unresolvedSocket().apply {
+                    connect(java.net.InetSocketAddress.createUnresolved(host, p))
+                }
+
+            override fun createSocket(
+                host: String,
+                p: Int,
+                localHost: java.net.InetAddress,
+                localPort: Int
+            ): java.net.Socket = createSocket(host, p)
+
+            override fun createSocket(host: java.net.InetAddress, p: Int): java.net.Socket =
+                createSocket(host.hostName, p)
+
+            override fun createSocket(
+                address: java.net.InetAddress,
+                p: Int,
+                localAddress: java.net.InetAddress,
+                localPort: Int
+            ): java.net.Socket = createSocket(address.hostName, p)
         }
         return builder.proxy(java.net.Proxy.NO_PROXY).dns(torNoLeakDns).socketFactory(sf)
     }
@@ -75,6 +98,7 @@ object EmbeddedTorManager {
                 onReadyCallback?.invoke(socksPort)
             }
         }
+
         override fun onServiceDisconnected(name: ComponentName?) {
             bound = false
             torService = null
@@ -85,18 +109,27 @@ object EmbeddedTorManager {
     fun start(context: Context, onReady: (Int) -> Unit) {
         val appCtx = context.applicationContext
         onReadyCallback = onReady
-        if (bound && _status.value == TorService.STATUS_ON) { onReady(socksPort); return }
+        if (bound && _status.value == TorService.STATUS_ON) {
+            onReady(socksPort); return
+        }
         _status.value = TorService.STATUS_STARTING
         if (!receiverRegistered) {
             val filter = IntentFilter(TorService.ACTION_STATUS)
             androidx.core.content.ContextCompat.registerReceiver(
-                appCtx, statusReceiver, filter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+                appCtx,
+                statusReceiver,
+                filter,
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
             )
             receiverRegistered = true
         }
         if (!bound) {
             runCatching {
-                appCtx.bindService(Intent(appCtx, TorService::class.java), conn, Context.BIND_AUTO_CREATE)
+                appCtx.bindService(
+                    Intent(appCtx, TorService::class.java),
+                    conn,
+                    Context.BIND_AUTO_CREATE
+                )
             }
         } else if (_status.value == TorService.STATUS_ON) {
             onReady(socksPort)
@@ -110,7 +143,9 @@ object EmbeddedTorManager {
             runCatching { appCtx.unbindService(conn) }
             bound = false
         }
-        if (receiverRegistered) { runCatching { appCtx.unregisterReceiver(statusReceiver) }; receiverRegistered = false }
+        if (receiverRegistered) {
+            runCatching { appCtx.unregisterReceiver(statusReceiver) }; receiverRegistered = false
+        }
         torService = null
         _status.value = "OFF"
     }
