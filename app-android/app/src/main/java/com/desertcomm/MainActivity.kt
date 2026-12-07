@@ -1370,6 +1370,9 @@ fun ChatApp(
         LaunchedEffect(targetChat) {
             SadaCallManager.openLivePttChannel(context, myId, targetChat)
         }
+        androidx.compose.runtime.DisposableEffect(targetChat) {
+            onDispose { SadaCallManager.closeLivePttChannel() }
+        }
         WalkieTalkieDialog(
             peerName = targetName,
             isTalking = livePttState.isTransmitting,
