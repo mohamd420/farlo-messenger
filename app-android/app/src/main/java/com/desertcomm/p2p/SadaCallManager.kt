@@ -111,8 +111,6 @@ object SadaCallManager {
         }
     }
 
-    @Volatile private var isPttWebRtcMode: Boolean = false
-    @Volatile private var pttAppContext: Context? = null
     private var connectWatchdog: Runnable? = null
     private fun cancelConnectWatchdog() { connectWatchdog?.let { mainHandler.removeCallbacks(it) }; connectWatchdog = null }
     private val timerRunnable = object : Runnable {
@@ -230,7 +228,6 @@ object SadaCallManager {
                 mainHandler.post { if (_state.value.phase != CallPhase.IDLE) _state.value = _state.value.copy(statusText = "ICE: ${s?.name}") }
                 if (s == PeerConnection.IceConnectionState.CONNECTED || s == PeerConnection.IceConnectionState.COMPLETED) {
                     cancelConnectWatchdog()
-                    if (isPttWebRtcMode || _state.value.callId.startsWith("ptt_")) { runCatching { localAudioTrack?.setEnabled(_pttState.value.isTransmitting) } }
                     mainHandler.post {
                         cancelConnectWatchdog()
         stopRingTone()
@@ -272,7 +269,7 @@ object SadaCallManager {
         }
         val src = f.createAudioSource(audioConstraints)
         val track = f.createAudioTrack("sada_opus_audio", src)
-        track.setEnabled(!isPttWebRtcMode && !_state.value.callId.startsWith("ptt_"))
+        track.setEnabled(true)
         pc.addTrack(track, listOf("sada_stream"))
         audioSource = src
         localAudioTrack = track
@@ -320,7 +317,7 @@ object SadaCallManager {
         callExecutor.execute {
             runCatching {
                 setAudioModeInCall(appCtx, true)
-                if (!cid.startsWith("ptt_")) updateProximitySensor(appCtx, true) else { runCatching { (appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.isSpeakerphoneOn = true } }
+                updateProximitySensor(appCtx, true)
                 val pc = createPeerConnection(appCtx, cid, peerId, sendMode)
                 peerConnection = pc
                 val constraints = MediaConstraints().apply {
@@ -361,21 +358,13 @@ object SadaCallManager {
                 val cid = p[1]
                 val ts = p[2].toLongOrNull() ?: 0L
                 if (kotlin.math.abs(nowSec - ts) > 45L || isCallEnded(cid)) return
-                if (_state.value.phase != CallPhase.IDLE) { if (cid.startsWith("ptt_") && _state.value.callId.startsWith("ptt_") && _state.value.phase == CallPhase.OUTGOING && senderId.uppercase() < ChatRepository.myId.value.uppercase()) { cleanupCall(appCtx) } else return }
+                if (_state.value.phase != CallPhase.IDLE) return
                 val sdp = runCatching { ungzipB64(p[3]) }.getOrNull() ?: return
                 mainHandler.post { _state.value = _state.value.copy(statusText = com.desertcomm.ui.SadaStrings.tr("تم استلام SDP بنجاح", "Call handshake received")) }
                 pendingOfferSdp = sdp
                 remoteDescSet = false
                 pendingRemoteIce.clear()
-                if (cid.startsWith("ptt_")) {
-                    val pst = _pttState.value
-                    if (!pst.isChannelOpen || !pst.peerId.equals(senderId, ignoreCase = true)) return
-                    isPttWebRtcMode = true
-                    _state.value = CallUiState(CallPhase.INCOMING, cid, senderId, senderName)
-                    acceptIncomingCall(appCtx, SendTransportMode.LOCAL_DIRECT)
-                    return
-                }
-                isPttWebRtcMode = false
+                if (cid.startsWith("ptt_")) return
                 _state.value = CallUiState(CallPhase.INCOMING, cid, senderId, senderName)
                 startRingTone(isIncoming = true)
                 showIncomingCallNotification(appCtx, senderName)
@@ -464,7 +453,7 @@ object SadaCallManager {
         callExecutor.execute {
             runCatching {
                 setAudioModeInCall(appCtx, true)
-                if (!cid.startsWith("ptt_")) updateProximitySensor(appCtx, true) else { runCatching { (appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.isSpeakerphoneOn = true } }
+                updateProximitySensor(appCtx, true)
                 val pc = createPeerConnection(appCtx, cid, st.peerId, sendMode)
                 peerConnection = pc
                 pc.setRemoteDescription(object : SdpObserver {
@@ -534,7 +523,6 @@ object SadaCallManager {
 
     private fun cleanupCall(appContext: Context) {
         cancelConnectWatchdog()
-        isPttWebRtcMode = false
         stopRingTone()
         cancelCallNotification(appContext)
         mainHandler.removeCallbacks(timerRunnable)
@@ -567,12 +555,6 @@ object SadaCallManager {
 
     fun startPttHold(context: Context) {
         playRadioBeep(ToneGenerator.TONE_PROP_BEEP)
-        val track = localAudioTrack
-        if (isPttWebRtcMode && peerConnection != null && track != null) {
-            runCatching { track.setEnabled(true) }
-            _pttState.value = _pttState.value.copy(isTransmitting = true)
-            return
-        }
         VoiceNoteManager.startRecording(context, isOnlineUnlimited = false)
             .onSuccess { _pttState.value = _pttState.value.copy(isTransmitting = true) }
             .onFailure { Toast.makeText(context, com.desertcomm.ui.SadaStrings.tr("امنح صلاحية الميكروفون", "Grant microphone permission"), Toast.LENGTH_SHORT).show() }
@@ -582,10 +564,6 @@ object SadaCallManager {
         if (!_pttState.value.isTransmitting) return
         _pttState.value = _pttState.value.copy(isTransmitting = false)
         playRadioBeep(ToneGenerator.TONE_PROP_BEEP2)
-        if (isPttWebRtcMode && localAudioTrack != null) {
-            runCatching { localAudioTrack?.setEnabled(false) }
-            return
-        }
         val bytes = VoiceNoteManager.stopRecordingBytes()
         if (bytes != null && bytes.size > 150) {
             val nowSec = System.currentTimeMillis() / 1000L
@@ -609,13 +587,11 @@ object SadaCallManager {
     }
 
     fun openLivePttChannel(context: Context, myId: String, peerId: String) {
-        isPttWebRtcMode = false
         _pttState.value = LivePttState(isChannelOpen = true, peerId = peerId)
     }
 
     fun closeLivePttChannel() {
         if (_pttState.value.isTransmitting) VoiceNoteManager.cancelRecording()
         _pttState.value = LivePttState()
-        isPttWebRtcMode = false
     }
 }

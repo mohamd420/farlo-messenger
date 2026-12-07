@@ -147,7 +147,7 @@ object EncryptedMediaTransfer {
             resp.body?.string() ?: error("empty")
         }
         val raw = JSONObject(json).optJSONObject("data")?.optString("url").orEmpty().replaceFirst("http://", "https://")
-        if (!raw.startsWith("http")) error("invalid tmpfiles url")
+        if (!raw.startsWith("https://tmpfiles.org/")) error("invalid tmpfiles url")
         return if (raw.contains("tmpfiles.org/dl/")) raw else raw.replaceFirst("https://tmpfiles.org/", "https://tmpfiles.org/dl/")
     }
 
@@ -160,7 +160,7 @@ object EncryptedMediaTransfer {
             if (!resp.request.url.isHttps) error("Insecure redirect blocked"); if (!resp.isSuccessful) error("ntfy HTTP ${resp.code}")
             resp.body?.string() ?: error("empty")
         }
-        return JSONObject(json).optJSONObject("attachment")?.optString("url")?.takeIf { it.startsWith("http") } ?: error("no url")
+        return JSONObject(json).optJSONObject("attachment")?.optString("url")?.takeIf { it.startsWith("https://", ignoreCase = true) } ?: error("no url")
     }
 
     fun encryptAndUploadBytes(context: Context, rawBytes: ByteArray, fileName: String, onProgress: (Float) -> Unit): Result<UploadedMediaResult> = runCatching {

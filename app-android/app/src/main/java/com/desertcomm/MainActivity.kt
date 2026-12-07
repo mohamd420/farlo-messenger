@@ -1331,7 +1331,7 @@ fun ChatApp(
     }
 
     SadaCallOverlay(
-        callState = if (callState.callId.startsWith("ptt_")) com.desertcomm.p2p.CallUiState() else callState,
+        callState = callState,
         onAccept = { SadaCallManager.acceptIncomingCall(context, sendMode) },
         onEnd = { SadaCallManager.endCall(context, sendMode) },
         onToggleMute = { SadaCallManager.toggleMute() },

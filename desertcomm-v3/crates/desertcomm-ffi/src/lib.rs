@@ -299,7 +299,7 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_encodeSubNoise8Fs
         dsp_modem::sub_noise_8fsk::synthesize_8fsk_pcm(
             &syms,
             base_freq_hz,
-            sample_rate.max(8000) as u32,
+            sample_rate.clamp(8000, 96000) as u32,
         )
     })) {
         Ok(p) => p,
@@ -719,7 +719,7 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_decodeSubNoise8Fs
         let syms = dsp_modem::sub_noise_8fsk::demodulate_8fsk_pcm(
             &pcm,
             base_freq_hz,
-            sample_rate.max(8000) as u32,
+            sample_rate.clamp(8000, 96000) as u32,
         );
         dsp_modem::sub_noise_8fsk::decode_8fsk_frame(&syms, expected_bytes as usize)
     }))
