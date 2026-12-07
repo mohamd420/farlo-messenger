@@ -2985,7 +2985,7 @@ object ChatRepository {
                 }
 
                 recipientPub != null -> runCatching {
-                    if (!textToSend.startsWith("PQ_") && pqOfferedPeers.add(chatId)) {
+                    if (!isPqHandshakePayload(textToSend) && pqOfferedPeers.add(chatId)) {
                         val mlk =
                             NativeBridgeV3.pqGenerateMlkem768Keypair()?.takeIf { it.size == 2 }
                         val rPair = NativeBridgeV3.generateStaticKeypair()?.takeIf { it.size == 2 }
@@ -3016,7 +3016,7 @@ object ChatRepository {
                         )
                         return@execute
                     }
-                    if (isStrictPqMode(appContext) && !textToSend.startsWith("PQ_")) {
+                    if (isStrictPqMode(appContext) && !isPqHandshakePayload(textToSend)) {
                         val q = pendingStrictPqMsgs.computeIfAbsent(chatId.uppercase()) {
                             java.util.Collections.synchronizedList(mutableListOf())
                         }
@@ -4192,3 +4192,5 @@ object ChatRepository {
         body,
         _unreadCounts.value.count { it.value > 0 })
 }
+
+internal fun isPqHandshakePayload(payload: String): Boolean = payload == "PQ_RESET" || payload.startsWith("PQ_OFFER|") || payload.startsWith("PQ_ACCEPT|")

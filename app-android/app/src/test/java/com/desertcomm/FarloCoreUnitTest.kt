@@ -138,4 +138,15 @@ class FarloCoreUnitTest {
         assertEquals(mapIn, EncryptedMetadataStore.deserializeMap(EncryptedMetadataStore.serializeMap(mapIn)))
     }
 
+
+    @org.junit.Test
+    fun strictPqAllowlistBlocksArbitraryPqPrefix() {
+        org.junit.Assert.assertTrue(com.desertcomm.core.isPqHandshakePayload("PQ_RESET"))
+        org.junit.Assert.assertTrue(com.desertcomm.core.isPqHandshakePayload("PQ_OFFER|abc"))
+        org.junit.Assert.assertTrue(com.desertcomm.core.isPqHandshakePayload("PQ_ACCEPT|xyz"))
+        org.junit.Assert.assertFalse(com.desertcomm.core.isPqHandshakePayload("PQ_NOT_A_HANDSHAKE"))
+        org.junit.Assert.assertFalse(com.desertcomm.core.isPqHandshakePayload("PQ_"))
+        org.junit.Assert.assertFalse(com.desertcomm.core.isPqHandshakePayload("READ|123"))
+        org.junit.Assert.assertFalse(com.desertcomm.core.isPqHandshakePayload("Hello world"))
+    }
 }
