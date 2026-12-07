@@ -100,6 +100,8 @@ import com.desertcomm.ui.screens.MyQrDialog
 import com.desertcomm.ui.screens.QrSourceDialog
 import com.desertcomm.ui.screens.SetPinDialog
 import com.desertcomm.ui.screens.SettingsScreen
+import com.desertcomm.ui.screens.ChatInfoScreen
+import com.desertcomm.ui.screens.ConfirmChatActionDialog
 import com.desertcomm.ui.MeshDiagnosticsDialog
 import com.desertcomm.ui.SafetyNumberDialog
 import com.desertcomm.security.SafetyNumberHelper
@@ -676,375 +678,32 @@ fun ChatApp(
     }
 
     if (showChatInfoDialog && activeChatId != null) {
-        val infoChat = activeChatId!!
-        val isGrp = infoChat.startsWith("GRP-")
-        val infoTitle = nicknames[infoChat] ?: groups[infoChat] ?: peerProfileNames[infoChat.uppercase()] ?: infoChat
-        val syncedPeerName = peerProfileNames[infoChat.uppercase()]
-        val infoAvatarsMap by ChatRepository.peerAvatars.collectAsState()
-        val infoBiosMap by ChatRepository.peerBios.collectAsState()
-        val infoLastSeenMap by ChatRepository.peerLastSeenMs.collectAsState()
-        val infoAvatarB64 = infoAvatarsMap[infoChat.uppercase()]
-        val infoBio = infoBiosMap[infoChat.uppercase()] ?: ""
-        val infoLastSeen = ChatRepository.formatLastSeen(infoLastSeenMap[infoChat.uppercase()])
-        if (!isGrp) {
-            var nickEditDraft by remember(infoChat) { mutableStateOf(nicknames[infoChat] ?: "") }
-            val infoBmpFull = remember(infoAvatarB64) { if (!infoAvatarB64.isNullOrEmpty()) ImageHelper.decodeBase64ToBitmap(infoAvatarB64) else null }
-            val isVerContact = com.desertcomm.security.SafetyNumberHelper.isPeerVerified(context, infoChat)
-            androidx.compose.ui.window.Dialog(
-                onDismissRequest = { showChatInfoDialog = false },
-                properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
-            ) {
-                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-                        Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 3.dp) {
-                            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = { showChatInfoDialog = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع") }
-                                Text(SadaStrings.tr("معلومات جهة الاتصال", "Contact Info"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                        Column(
-                            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier.size(96.dp).clip(CircleShape).background(avatarBrushFor(infoChat)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (infoBmpFull != null) Image(bitmap = infoBmpFull.asImageBitmap(), contentDescription = infoTitle, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                                else Text(infoTitle.take(2), color = Color.White, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                            }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(infoTitle, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                                if (infoLastSeen != null) {
-                                    Text(infoLastSeen, style = MaterialTheme.typography.labelLarge, color = Color(0xFF34D399), fontWeight = FontWeight.SemiBold)
-                                }
-                                if (isVerContact) {
-                                    Text(SadaStrings.tr("🛡️ جهة اتصال موثّقة", "🛡️ Verified Contact"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                                }
-                            }
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable {
-                                    showChatInfoDialog = false
-                                    if (!isOnlineUnlimited) android.widget.Toast.makeText(context, SadaStrings.tr("المكالمة تتطلب إنترنت", "Calls require internet"), android.widget.Toast.LENGTH_SHORT).show()
-                                    else SadaCallManager.startOutgoingCall(context, infoChat, infoTitle, sendMode)
-                                }.padding(10.dp)) {
-                                    Box(modifier = Modifier.size(46.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Filled.Call, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                    }
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(SadaStrings.current().voiceCall, style = MaterialTheme.typography.labelSmall)
-                                }
-                                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable {
-                                    showChatInfoDialog = false
-                                    val code = ChatRepository.getShareableCodeForPeer(context, infoChat)
-                                    if (code != null) {
-                                        val shareIntent = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, code) }
-                                        context.startActivity(Intent.createChooser(shareIntent, SadaStrings.tr("مشاركة $infoTitle", "Share $infoTitle")))
-                                    } else android.widget.Toast.makeText(context, SadaStrings.tr("مفاتيح جهة الاتصال غير مكتملة", "Contact keys unavailable"), android.widget.Toast.LENGTH_SHORT).show()
-                                }.padding(10.dp)) {
-                                    Box(modifier = Modifier.size(46.dp).clip(CircleShape).background(Color(0xFF38BDF8).copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Filled.Share, contentDescription = null, tint = Color(0xFF38BDF8))
-                                    }
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(SadaStrings.tr("مشاركة", "Share"), style = MaterialTheme.typography.labelSmall)
-                                }
-                                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable {
-                                    showChatInfoDialog = false; showSafetyDialog = true
-                                }.padding(10.dp)) {
-                                    Box(modifier = Modifier.size(46.dp).clip(CircleShape).background(Color(0xFF34D399).copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
-                                        Text("🛡️", style = MaterialTheme.typography.titleMedium)
-                                    }
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(SadaStrings.tr("الأمان", "Safety"), style = MaterialTheme.typography.labelSmall)
-                                }
-                            }
-                            Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(SadaStrings.tr("الحالة / النبذة", "Bio / Status"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                                    Text(infoBio.ifBlank { SadaStrings.tr("متاح عبر فارلو المشفّر (E2EE)", "Available on Farlo E2EE") }, style = MaterialTheme.typography.bodyMedium)
-                                    if (!syncedPeerName.isNullOrBlank()) {
-                                        Spacer(Modifier.height(4.dp))
-                                        Text(SadaStrings.tr("الاسم الأساسي: $syncedPeerName", "Profile name: $syncedPeerName"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
-                                    }
-                                    Text(infoChat, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
-                                }
-                            }
-                            var showNickDlg by remember { mutableStateOf(false) }
-                            Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
-                                Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable { showNickDlg = true }.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    Icon(Icons.Filled.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                    Column(Modifier.weight(1f)) { Text(SadaStrings.tr("الاسم المستعار", "Nickname"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline); Text(nickEditDraft.ifBlank { SadaStrings.tr("اضغط لتعيين اسم مستعار", "Tap to set nickname") }, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium) }
-                                }
-                            }
-                            if (showNickDlg) {
-                                AlertDialog(onDismissRequest = { showNickDlg = false }, title = { Text(SadaStrings.tr("تعديل الاسم المستعار", "Edit Nickname")) }, text = { TextField(value = nickEditDraft, onValueChange = { nickEditDraft = it.take(40) }, singleLine = true, shape = RoundedCornerShape(14.dp), colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent), modifier = Modifier.fillMaxWidth()) }, confirmButton = { TextButton(onClick = { ChatRepository.setNickname(context, infoChat, nickEditDraft); android.widget.Toast.makeText(context, SadaStrings.tr("تم حفظ الاسم", "Nickname saved"), android.widget.Toast.LENGTH_SHORT).show(); showNickDlg = false }) { Text(SadaStrings.tr("حفظ", "Save"), fontWeight = FontWeight.Bold) } }, dismissButton = { TextButton(onClick = { showNickDlg = false }) { Text(SadaStrings.tr("إلغاء", "Cancel")) } })
-                            }
-                            Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedButton(onClick = {
-                                        showChatInfoDialog = false
-                                        ChatRepository.resetAndResyncPqSession(context, infoChat)
-                                        android.widget.Toast.makeText(context, SadaStrings.tr("تم إرسال طلب إعادة مزامنة التشفير", "PQ resync sent"), android.widget.Toast.LENGTH_SHORT).show()
-                                    }, modifier = Modifier.fillMaxWidth()) { Text(SadaStrings.tr("إعادة مزامنة التشفير الكمي (PQ)", "Resync Post-Quantum Session")) }
-                                    OutlinedButton(onClick = { showChatInfoDialog = false; confirmChatAction = "clear_chat" }, modifier = Modifier.fillMaxWidth()) { Text(SadaStrings.tr("مسح سجل المحادثة فقط", "Clear Chat History")) }
-                                    OutlinedButton(onClick = { showChatInfoDialog = false; confirmChatAction = "delete_chat" }, modifier = Modifier.fillMaxWidth()) { Text(SadaStrings.tr("حذف المحادثة (مع إبقاء جهة الاتصال)", "Delete Chat (Keep Contact)")) }
-                                    Button(
-                                        onClick = { showChatInfoDialog = false; confirmChatAction = "remove_contact" },
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626), contentColor = Color.White),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) { Text(SadaStrings.tr("حذف جهة الاتصال نهائياً", "Remove Contact Permanently"), color = Color.White, fontWeight = FontWeight.Bold) }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        } else {
-            var rosterRefresh by remember(infoChat) { mutableIntStateOf(0) }
-            var showAddMemberPicker by remember(infoChat) { mutableStateOf(false) }
-            val roster = remember(infoChat, rosterRefresh) { com.desertcomm.core.GroupAdminManager.loadRoster(context, infoChat) }
-            val amAdmin = roster?.adminId?.equals(myId, ignoreCase = true) == true
-            var grpNameDraft by remember(infoChat, infoTitle) { mutableStateOf(groups[infoChat] ?: infoTitle) }
-            val grpAvatarsMap by ChatRepository.peerAvatars.collectAsState()
-
-            androidx.compose.ui.window.Dialog(
-                onDismissRequest = { showChatInfoDialog = false },
-                properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
-            ) {
-                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-                        Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 3.dp) {
-                            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = { showChatInfoDialog = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع") }
-                                Text(SadaStrings.tr("معلومات المجموعة", "Group Info"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                        Column(
-                            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier.size(88.dp).clip(CircleShape).background(avatarBrushFor(infoChat)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(infoTitle.take(2), color = Color.White, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                            }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(infoTitle, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                                Text(
-                                    SadaStrings.tr("مجموعة مشفّرة • الحقبة #${HardwareKeystore.getGroupEpoch(context, infoChat)} • ${roster?.members?.size ?: 0} عضو", "Encrypted Group • Epoch #${HardwareKeystore.getGroupEpoch(context, infoChat)} • ${roster?.members?.size ?: 0} members"),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.outline
-                                )
-                            }
-
-                            if (amAdmin) {
-                                var showGrpRenameDlg by remember { mutableStateOf(false) }
-                                val lockedGrpSet by ChatRepository.lockedGroups.collectAsState()
-                                val isGrpLockedNow = remember(infoChat, lockedGrpSet) { ChatRepository.isGroupLocked(context, infoChat) }
-                                Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
-                                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Text(SadaStrings.tr("إعدادات المشرف", "Admin Controls"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                                        Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { showGrpRenameDlg = true }.padding(vertical = 6.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                            Icon(Icons.Filled.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                            Column(Modifier.weight(1f)) { Text(SadaStrings.tr("اسم المجموعة", "Group Name"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline); Text(grpNameDraft.ifBlank { infoTitle }, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium) }
-                                        }
-                                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.14f))
-                                        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                            Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                                Icon(Icons.Filled.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                                Column { Text(SadaStrings.tr("قفل الدردشة (للمشرف فقط)", "Lock Chat (Admins Only)"), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium); Text(SadaStrings.tr("يمنع الأعضاء من إرسال رسائل جديدة", "Only admins can send messages"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline) }
-                                            }
-                                            Switch(checked = isGrpLockedNow, onCheckedChange = { ChatRepository.setGroupLocked(context, infoChat, it) })
-                                        }
-                                    }
-                                }
-                                if (showGrpRenameDlg) {
-                                    AlertDialog(
-                                        onDismissRequest = { showGrpRenameDlg = false },
-                                        title = { Text(SadaStrings.tr("تغيير اسم المجموعة", "Rename Group")) },
-                                        text = { OutlinedTextField(value = grpNameDraft, onValueChange = { grpNameDraft = it.take(48) }, singleLine = true, modifier = Modifier.fillMaxWidth()) },
-                                        confirmButton = { TextButton(onClick = { if (grpNameDraft.isNotBlank()) { ChatRepository.setNickname(context, infoChat, grpNameDraft); android.widget.Toast.makeText(context, SadaStrings.tr("تم تحديث ومزامنة اسم المجموعة", "Group name updated & synced"), android.widget.Toast.LENGTH_SHORT).show() }; showGrpRenameDlg = false }) { Text(SadaStrings.tr("حفظ", "Save"), fontWeight = FontWeight.Bold) } },
-                                        dismissButton = { TextButton(onClick = { showGrpRenameDlg = false }) { Text(SadaStrings.tr("إلغاء", "Cancel")) } }
-                                    )
-                                }
-                            }
-
-                            // Verified Members Card (with Admin badge & Tap-to-DM Request)
-                            if (roster != null) {
-                                Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
-                                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Text(
-                                            SadaStrings.tr("الأعضاء الموثّقون (${roster.members.size})", "Verified Members (${roster.members.size})"),
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                        roster.members.forEach { m ->
-                                            val isMeMember = m.id.equals(myId, ignoreCase = true)
-                                            val mName = if (isMeMember) SadaStrings.tr("أنت", "You") else (nicknames[m.id] ?: peerProfileNames[m.id.uppercase()] ?: m.id.take(14))
-                                            val isAdm = m.id.equals(roster.adminId, ignoreCase = true)
-                                            val mAv = grpAvatarsMap[m.id.uppercase()]
-                                            val mBmp = remember(mAv) { if (!mAv.isNullOrEmpty()) ImageHelper.decodeBase64ToBitmap(mAv) else null }
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(12.dp))
-                                                    .clickable(enabled = !isMeMember) {
-                                                        // Start private chat / Message Request with group member using their verified roster keys!
-                                                        val xBytes = runCatching { Base64.decode(m.xPubB64, Base64.NO_WRAP) }.getOrNull()
-                                                        val eBytes = runCatching { Base64.decode(m.edPubB64, Base64.NO_WRAP) }.getOrNull()
-                                                        if (xBytes != null && eBytes != null) {
-                                                            HardwareKeystore.savePeerKeysV5(context, m.id, xBytes, eBytes)
-                                                        }
-                                                        showChatInfoDialog = false
-                                                        activeChatId = m.id
-                                                    }
-                                                    .padding(vertical = 6.dp, horizontal = 4.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                            ) {
-                                                Box(modifier = Modifier.size(38.dp).clip(CircleShape).background(avatarBrushFor(m.id)), contentAlignment = Alignment.Center) {
-                                                    if (mBmp != null) Image(bitmap = mBmp.asImageBitmap(), contentDescription = mName, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                                                    else Text(mName.take(2), color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                                                }
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                        Text(mName, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                        if (isAdm) {
-                                                            Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)) {
-                                                                Text(SadaStrings.tr("مشرف", "Admin"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
-                                                            }
-                                                        }
-                                                    }
-                                                    if (!isMeMember) {
-                                                        Text(SadaStrings.tr("اضغط للمراسلة على الخاص", "Tap to message privately"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
-                                                    }
-                                                }
-                                                if (amAdmin && !isAdm) {
-                                                    TextButton(
-                                                        onClick = {
-                                                            if (ChatRepository.removeMemberFromGroup(context, infoChat, m.id)) {
-                                                                rosterRefresh++
-                                                                android.widget.Toast.makeText(context, SadaStrings.tr("تمت إزالة العضو وتدوير المفتاح", "Member removed & key rotated"), android.widget.Toast.LENGTH_SHORT).show()
-                                                            }
-                                                        }
-                                                    ) { Text(SadaStrings.tr("إزالة", "Kick"), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall) }
-                                                }
-                                            }
-                                        }
-                                        if (amAdmin) {
-                                            Button(
-                                                onClick = { showAddMemberPicker = true },
-                                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = Color.White),
-                                                modifier = Modifier.fillMaxWidth()
-                                            ) { Text(SadaStrings.tr("إضافة عضو من جهات الاتصال", "Add Member from Contacts"), color = Color.White, fontWeight = FontWeight.Bold) }
-                                        }
-                                    }
-                                }
-                            }
-
-                            if (showAddMemberPicker) {
-                                var shareRecentHistory by remember { mutableStateOf(false) }
-                                val candidates = savedPeers.filter { !it.startsWith("GRP-") && (roster?.members?.none { m -> m.id.equals(it, ignoreCase = true) } == true) }
-                                AlertDialog(
-                                    onDismissRequest = { showAddMemberPicker = false },
-                                    title = { Text(SadaStrings.tr("إضافة عضو للمجموعة", "Add Group Member"), fontWeight = FontWeight.Bold) },
-                                    text = {
-                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { shareRecentHistory = !shareRecentHistory }) {
-                                                Checkbox(checked = shareRecentHistory, onCheckedChange = { shareRecentHistory = it })
-                                                Text(SadaStrings.tr("مشاركة سجل المحادثة الأخير (اختياري)", "Share recent chat history (optional)"), style = MaterialTheme.typography.bodySmall)
-                                            }
-                                            if (candidates.isEmpty()) {
-                                                Text(SadaStrings.tr("لا توجد جهات اتصال إضافية لإضافتها.", "No additional contacts available."), style = MaterialTheme.typography.bodySmall)
-                                            } else {
-                                                candidates.forEach { cid ->
-                                                    val cname = nicknames[cid] ?: peerProfileNames[cid.uppercase()] ?: cid.take(16)
-                                                    OutlinedButton(
-                                                        onClick = {
-                                                            val ok = ChatRepository.addMemberToGroup(context, infoChat, cid, shareHistory = shareRecentHistory)
-                                                            showAddMemberPicker = false
-                                                            rosterRefresh++
-                                                            android.widget.Toast.makeText(context, if (ok) SadaStrings.tr("تمت إضافة $cname وتحديث المفتاح", "Added $cname & rotated key") else SadaStrings.tr("تعذّرت الإضافة", "Failed to add member"), android.widget.Toast.LENGTH_SHORT).show()
-                                                        },
-                                                        modifier = Modifier.fillMaxWidth()
-                                                    ) { Text(cname) }
-                                                }
-                                            }
-                                        }
-                                    },
-                                    confirmButton = { TextButton(onClick = { showAddMemberPicker = false }) { Text(SadaStrings.current().close) } }
-                                )
-                            }
-
-                            // Group Actions Card
-                            Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    if (amAdmin) {
-                                        OutlinedButton(onClick = {
-                                            showChatInfoDialog = false
-                                            val ep = ChatRepository.rotateGroupKey(context, infoChat)
-                                            BleManager.setStatus(SadaStrings.tr("تم تدوير مفتاح المجموعة إلى الحقبة #$ep", "Group key rotated to Epoch #$ep"))
-                                        }, modifier = Modifier.fillMaxWidth()) {
-                                            Text(SadaStrings.tr("تدوير مفتاح المجموعة (Epoch)", "Rotate Group Key (Epoch)"))
-                                        }
-                                    }
-                                    OutlinedButton(onClick = { showChatInfoDialog = false; confirmChatAction = "clear_chat" }, modifier = Modifier.fillMaxWidth()) {
-                                        Text(SadaStrings.tr("مسح سجل المحادثة فقط", "Clear Chat History"))
-                                    }
-                                    Button(
-                                        onClick = { showChatInfoDialog = false; confirmChatAction = "leave_group" },
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626), contentColor = Color.White),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) { Text(SadaStrings.tr("مغادرة المجموعة", "Leave Group"), color = Color.White, fontWeight = FontWeight.Bold) }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    if (confirmChatAction != null && activeChatId != null) {
-        val act = confirmChatAction!!
-        val targetId = activeChatId!!
-        val titleTxt = when (act) {
-            "leave_group" -> SadaStrings.tr("مغادرة المجموعة؟", "Leave Group?")
-            "delete_chat" -> SadaStrings.tr("حذف المحادثة؟", "Delete Chat?")
-            "remove_contact" -> SadaStrings.tr("حذف جهة الاتصال نهائياً؟", "Remove Contact Permanently?")
-            else -> SadaStrings.tr("مسح سجل المحادثة؟", "Clear Chat History?")
-        }
-        val bodyTxt = when (act) {
-            "leave_group" -> SadaStrings.tr("سيتم إشعار الأعضاء بمغادرتك وحذف مفتاح المجموعة ورسائلها من جهازك.", "Members will be notified and the group key and history will be removed from this device.")
-            "delete_chat" -> SadaStrings.tr("ستُحذف الرسائل وتختفي المحادثة من الدردشات، لكن سيبقى الصديق باسمه ومفاتيحه في تبويب «جهات الاتصال».", "Messages will be cleared and hidden from Chats, while the contact stays saved in Contacts.")
-            "remove_contact" -> SadaStrings.tr("سيتم حذف المحادثة وإزالة جهة الاتصال من السجل نهائياً.", "Chat history will be cleared and this contact will be permanently removed.")
-            else -> SadaStrings.tr("سيتم مسح جميع الرسائل والوسائط من جهازك فقط مع إبقاء المحادثة مفتوحة.", "All messages and media will be cleared on this device only.")
-        }
-        AlertDialog(
-            onDismissRequest = { confirmChatAction = null },
-            title = { Text(titleTxt) },
-            text = { Text(bodyTxt) },
-            confirmButton = {
-                Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                    onClick = {
-                        confirmChatAction = null
-                        when (act) {
-                            "leave_group" -> { ChatRepository.leaveGroup(context, targetId, sendMode); activeChatId = null }
-                            "delete_chat" -> { ChatRepository.deleteChatKeepContact(context, targetId); activeChatId = null }
-                            "remove_contact" -> { ChatRepository.removeContactPermanently(context, targetId); activeChatId = null }
-                            "clear_chat" -> { ChatRepository.clearChatHistory(context, targetId) }
-                        }
-                    }
-                ) { Text(SadaStrings.tr("تأكيد", "Confirm")) }
-            },
-            dismissButton = { TextButton(onClick = { confirmChatAction = null }) { Text(SadaStrings.current().cancel) } }
+        ChatInfoScreen(
+            context = context,
+            infoChat = activeChatId!!,
+            myId = myId,
+            nicknames = nicknames,
+            groups = groups,
+            peerProfileNames = peerProfileNames,
+            savedPeers = savedPeers,
+            isOnlineUnlimited = isOnlineUnlimited,
+            sendMode = sendMode,
+            onDismiss = { showChatInfoDialog = false },
+            onOpenSafety = { showSafetyDialog = true },
+            onOpenPrivateChat = { activeChatId = it },
+            onRequestConfirmAction = { confirmChatAction = it }
         )
     }
-
+    if (confirmChatAction != null && activeChatId != null) {
+        ConfirmChatActionDialog(
+            context = context,
+            action = confirmChatAction!!,
+            targetId = activeChatId!!,
+            sendMode = sendMode,
+            onDismiss = { confirmChatAction = null },
+            onExitChat = { activeChatId = null }
+        )
+    }
     if (showQrSourceDialog) {
         QrSourceDialog(onDismiss = { showQrSourceDialog = false }, onScanCamera = { showQrSourceDialog = false; val opts = ScanOptions().apply { setPrompt(SadaStrings.tr("امسح رمز QR لإضافة صديق أو مجموعة", "Scan QR to add friend or group")); setBeepEnabled(true); setOrientationLocked(false) }; qrScanLauncher.launch(opts) }, onImportImage = { showQrSourceDialog = false; qrImagePickerLauncher.launch("image/*") })
     }
