@@ -1,6 +1,7 @@
 package com.desertcomm
 
 import com.desertcomm.core.EncryptedMediaTransfer
+import com.desertcomm.core.EnvelopeCodec
 import com.desertcomm.core.MediaActionsHelper
 import com.desertcomm.p2p.NostrCrypto
 import com.desertcomm.p2p.OnlineBlindRelay
@@ -69,5 +70,43 @@ class FarloCoreUnitTest {
         assertEquals(11, id1.length)
         assertEquals(id1, HardwareKeystore.deriveIdFromPubKey(k1))
         assertNotEquals(id1, HardwareKeystore.deriveIdFromPubKey(k2))
+    }
+
+    @Test
+    fun envelopeCodec_padAndUnpad_roundTripsExactly() {
+        val msg = "Hello Farlo PQ v6.1!"
+        val padded = EnvelopeCodec.padEnvelopePayload(msg)
+        assertTrue(padded.startsWith("PAD|"))
+        assertTrue(padded.length >= 256)
+        assertEquals(msg, EnvelopeCodec.unpadEnvelopePayload(padded))
+    }
+
+    @Test
+    fun envelopeCodec_unpad_handlesUnpaddedAndMalformed() {
+        assertEquals("plain text", EnvelopeCodec.unpadEnvelopePayload("plain text"))
+        assertEquals("PAD|999|short", EnvelopeCodec.unpadEnvelopePayload("PAD|999|short"))
+    }
+
+    @Test
+    fun envelopeCodec_unwrapMediaPayload_stripsReplyAndExpiry() {
+        val raw = "Alice:\nEXP|60|HDIMG|pic.jpg|1234|url|key"
+        assertEquals("HDIMG|pic.jpg|1234|url|key", EnvelopeCodec.unwrapMediaPayload(raw))
+    }
+
+    @Test
+    fun envelopeCodec_computeExpiryMs_validatesBounds() {
+        val now = 1_000_000L
+        assertEquals(now + 60_000L, EnvelopeCodec.computeExpiryMs("EXP|60|hello", now))
+        assertEquals(0L, EnvelopeCodec.computeExpiryMs("EXP|2|too_short", now))
+        assertEquals(0L, EnvelopeCodec.computeExpiryMs("EXP|999999|too_long", now))
+        assertEquals(0L, EnvelopeCodec.computeExpiryMs("normal message", now))
+    }
+
+    @Test
+    fun envelopeCodec_blindDestTag_isDeterministicAndNormalized() {
+        val t1 = EnvelopeCodec.blindDestTag("dc-abcdef123456")
+        val t2 = EnvelopeCodec.blindDestTag("  DC-ABCDEF123456  ")
+        assertEquals(16, t1.length)
+        assertEquals(t1, t2)
     }
 }

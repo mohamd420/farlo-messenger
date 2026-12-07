@@ -1,15 +1,14 @@
-# Grant Proposal Draft — Farlo
+# Farlo Messenger — OpenSats / NLnet Grant Proposal
 
-**Target Grants**: OpenSats (Nostr & Privacy Fund) / NLnet Foundation (NGI Zero)
+## Project Summary
+Farlo Messenger is a 100% Free and Open-Source (GPL-3.0-only) Android messenger built with Kotlin/Jetpack Compose and an open-source Rust cryptographic core (desertcomm-v3 / libdesertcomm_v3.so). It requires zero phone numbers, zero emails, and zero Google Play Services (GMS/FCM), providing seamless hybrid communication online (Nostr kind 1059 + optional fail-closed Embedded Tor) and off-grid (signed BLE L2CAP, Wi-Fi Direct, WISP LAN, and Blind-Hop DTN).
 
-## 1. Executive Summary
-Farlo is a working, open-source Android + Rust hybrid messenger designed for regions facing frequent internet blackouts, infrastructure outages, and censorship. Unlike traditional messengers that fail completely when mobile data drops, Farlo seamlessly shifts between **NIP-59 Nostr Multi-Relay** online and **BLE / Wi-Fi Direct DTN Multi-Hop Blind Relaying** offline.
+## Current Production Status (v6.0.1 -> v6.1.0)
+- **Implemented & Shipped**: Hybrid Post-Quantum Double Ratchet (ML-KEM-768 + X25519 with full transcript binding), Ed25519-signed Group Sender-Key Ratchet (GRP2:), fail-closed Embedded Tor with zero DNS leaks, daily rotating Nostr pair/group tags, rotating BLE beacons, Android Keystore StrongBox/TEE AES-256-GCM storage with domain-separated AAD, PBKDF2-600k + XChaCha20 encrypted backups, and Arabic/English UI.
+- **Audit Readiness**: Two independent white-box source & ELF binary audits rated v6.0.x at 9.0/10 with 0 Critical, 0 High, and 0 Medium findings.
 
-## 2. Working Proof of Concept (Already Built)
-- 8-crate Rust core (`desertcomm-v3`) compiled for `arm64-v8a`.
-- Verified Android app (`minSdk 26` to Android 17) with NIP-59 Nostr multi-relay, BLE DTN multi-hop, WebRTC Opus voice calls, Group PTT, Safety Numbers, Biometric + Duress PIN, Encrypted Backups, 5 languages, and a self-hosted Docker server kit.
-
-## 3. Proposed 3-Milestone Roadmap (6 Months)
-- **Milestone 1 (Months 1–2)**: Upgrade Rust core to **Double Ratchet** (Forward Secrecy) + remove temporary media hosts in favor of **Blossom** decentralized Nostr media servers + Tor/Orbot proxy support.
-- **Milestone 2 (Months 3–4)**: Cross-platform **iOS client** via Rust `UniFFI` + `SwiftUI`, plus **BLE-to-Internet Gateway** (Data Mule) mode.
-- **Milestone 3 (Months 5–6)**: **LoRa / Meshtastic** hardware bridge integration + F-Droid reproducible builds + independent cryptographic audit.
+## Proposed Grant Milestones
+1. **Milestone 1 — Encrypted Metadata Storage & Media Streaming**: Migrate remaining local metadata (contacts, nicknames, group rosters) into SQLCipher protected by Android Keystore, and replace temporary media cache files with zero-disk ProxyFileDescriptor chunked AEAD streaming.
+2. **Milestone 2 — Decentralized Blossom Media & LAN Fragmentation**: Replace temporary public media hosts with Nostr-native Blossom (BUD-01/BUD-02) servers (including self-hosted Docker support) and add RaptorQ/UDP fragmentation for WispLanMesh.
+3. **Milestone 3 — PQR3: Periodic PQ PCS & O(1) Session Lookup**: Add periodic ML-KEM-768 re-encapsulation for post-quantum post-compromise security and rotating 4-byte session lookup tags with dual-stack PQR2: compatibility.
+4. **Milestone 4 — Independent Third-Party Cryptographic Audit & Reproducible F-Droid Release**: Commission a public third-party security audit of blind-crypto and desertcomm-ffi, and establish bit-for-bit reproducible builds on F-Droid.

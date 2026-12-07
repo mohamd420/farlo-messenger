@@ -150,34 +150,9 @@ object ChatRepository {
         return ephPub
     }
 
-    private fun unwrapMediaPayload(raw: String): String {
-        var s = raw
-        val nl = s.indexOf(":\n")
-        if (nl in 1..64) s = s.substring(nl + 2)
-        if (s.startsWith("EXP|")) {
-            val p = s.split("|", limit = 3)
-            if (p.size == 3) s = p[2]
-        }
-        return s
-    }
-
-    private fun computeExpiryMs(raw: String): Long {
-        val s = if (raw.indexOf(":\n") in 1..64) raw.substring(raw.indexOf(":\n") + 2) else raw
-        if (!s.startsWith("EXP|")) return 0L
-        val sec = s.split("|", limit = 3).getOrNull(1)?.toIntOrNull() ?: return 0L
-        return if (sec in 5..86400) System.currentTimeMillis() + sec * 1000L else 0L
-    }
-
-    private fun deleteMediaFilesForText(ctx: Context, text: String) {
-        val clean = unwrapMediaPayload(text)
-        if (clean.startsWith("HDIMG|") || clean.startsWith("HDVOICE|") || clean.startsWith("VIDEO|") || clean.startsWith("FILE|")) {
-            val parts = clean.split("|")
-            if (parts.size >= 5) {
-                runCatching { EncryptedMediaTransfer.encryptedVaultFile(ctx, parts[4]).delete() }
-                runCatching { EncryptedMediaTransfer.stableCacheFile(ctx, parts[4], parts[1]).delete() }
-            }
-        }
-    }
+    private fun unwrapMediaPayload(raw: String): String = EnvelopeCodec.unwrapMediaPayload(raw)
+    private fun computeExpiryMs(raw: String): Long = EnvelopeCodec.computeExpiryMs(raw)
+    private fun deleteMediaFilesForText(ctx: Context, text: String) = EnvelopeCodec.deleteMediaFilesForText(ctx, text)
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val cryptoExecutor = java.util.concurrent.ThreadPoolExecutor(4, 4, 60L, java.util.concurrent.TimeUnit.SECONDS, java.util.concurrent.ArrayBlockingQueue(256), java.util.concurrent.ThreadPoolExecutor.DiscardPolicy())
@@ -456,20 +431,8 @@ object ChatRepository {
 
     private val pendingMessages = mutableMapOf<Int, MutableList<ByteArray>>()
     private val completedMsgIds = LinkedHashSet<Int>()
-    private fun padEnvelopePayload(s: String): String {
-        val buckets = intArrayOf(256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536)
-        val target = buckets.firstOrNull { it > s.length + 12 } ?: return s
-        val padLen = target - s.length - 12
-        val pad = Base64.encodeToString(ByteArray((padLen * 3 / 4) + 3).also { SecureRandom().nextBytes(it) }, Base64.NO_WRAP).take(padLen)
-        return "PAD|${s.length}|$s$pad"
-    }
-    private fun unpadEnvelopePayload(s: String): String {
-        if (!s.startsWith("PAD|")) return s
-        val p = s.split("|", limit = 3)
-        val len = p.getOrNull(1)?.toIntOrNull() ?: return s
-        val rest = p.getOrNull(2) ?: return s
-        return if (rest.length >= len) rest.substring(0, len) else s
-    }
+    private fun padEnvelopePayload(s: String): String = EnvelopeCodec.padEnvelopePayload(s)
+    private fun unpadEnvelopePayload(s: String): String = EnvelopeCodec.unpadEnvelopePayload(s)
 
     private val pqActiveTags = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private val pqOfferedPeers = java.util.Collections.synchronizedSet(mutableSetOf<String>())
@@ -2336,52 +2299,6 @@ object ChatRepository {
         }
     }
 
-    private fun createMessageNotificationChannel(context: Context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = context.getSystemService(NotificationManager::class.java)
-            val ch = NotificationChannel(
-                MSG_CHANNEL_ID,
-                "رسائل فارلو • Farlo Messages",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                enableVibration(true)
-                setShowBadge(true)
-            }
-            nm.createNotificationChannel(ch)
-        }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun showIncomingNotification(context: Context, senderId: String, title: String, body: String) {
-        val intent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            putExtra("open_chat_id", senderId)
-        }
-        val pi = PendingIntent.getActivity(
-            context,
-            senderId.hashCode(),
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(context, MSG_CHANNEL_ID)
-        } else {
-            Notification.Builder(context)
-        }
-        val locked = HardwareKeystore.isAppLockEnabled(context)
-        val cleanBody = when { body.contains("HDIMG|") || body.contains("IMG:") -> "📷 صورة مشفّرة"; body.contains("HDVOICE|") || body.contains("VOICE:") -> "🎤 رسالة صوتية"; body.contains("VIDEO|") -> "🎬 فيديو"; body.contains("FILE|") -> "📎 ملف مرفق"; body.contains("CONTACT|") -> "👤 جهة اتصال"; else -> body.take(160) }
-        val notif = builder
-            .setContentTitle(if (locked) "فارلو • Farlo" else title)
-            .setContentText(if (locked) "رسالة جديدة مشفّرة" else cleanBody)
-            .setDefaults(Notification.DEFAULT_ALL)
-            .setVisibility(if (locked) Notification.VISIBILITY_PRIVATE else Notification.VISIBILITY_PUBLIC)
-            .setSmallIcon(android.R.drawable.stat_notify_chat)
-            .setAutoCancel(true)
-            .setNumber((_unreadCounts.value.count { it.value > 0 }).coerceAtLeast(1))
-            .setContentIntent(pi)
-            .build()
-
-        val nm = context.getSystemService(NotificationManager::class.java)
-        nm.notify(senderId.hashCode(), notif)
-    }
+    private fun createMessageNotificationChannel(context: Context) = MessageNotificationHelper.createChannel(context)
+    private fun showIncomingNotification(context: Context, senderId: String, title: String, body: String) = MessageNotificationHelper.showIncoming(context, senderId, title, body, _unreadCounts.value.count { it.value > 0 })
 }
