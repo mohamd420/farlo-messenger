@@ -609,56 +609,13 @@ object SadaCallManager {
     }
 
     fun openLivePttChannel(context: Context, myId: String, peerId: String) {
-        val appCtx = context.applicationContext
-        pttAppContext = appCtx
+        isPttWebRtcMode = false
         _pttState.value = LivePttState(isChannelOpen = true, peerId = peerId)
-        if (!com.desertcomm.security.HardwareKeystore.isTorProxyEnabled(appCtx) && OnlineBlindRelay.isOnlineConnected.value && _state.value.phase == CallPhase.IDLE && !peerId.startsWith("GRP-") && myId.uppercase() < peerId.uppercase()) {
-            isPttWebRtcMode = true
-            val cid = "ptt_" + UUID.randomUUID().toString().replace("-", "").take(6)
-            remoteDescSet = false
-            pendingRemoteIce.clear()
-            _state.value = CallUiState(CallPhase.OUTGOING, cid, peerId, peerId)
-            com.desertcomm.service.DesertCommFgService.updateCallMicMode(appCtx, true)
-            callExecutor.execute {
-                runCatching {
-                    setAudioModeInCall(appCtx, true)
-                    val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                    am?.isSpeakerphoneOn = true
-                    val pc = createPeerConnection(appCtx, cid, peerId, SendTransportMode.LOCAL_DIRECT)
-                    peerConnection = pc
-                    localAudioTrack?.setEnabled(false)
-                    val constraints = MediaConstraints().apply {
-                        mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "true"))
-                        mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", "false"))
-                    }
-                    pc.createOffer(object : SdpObserver {
-                        override fun onCreateSuccess(desc: SessionDescription?) {
-                            if (desc == null) return
-                            pc.setLocalDescription(object : SdpObserver {
-                                override fun onSetSuccess() {
-                                    val nowSec = System.currentTimeMillis() / 1000L
-                                    ChatRepository.sendMessage(appCtx, peerId, "WEBRTC_OFFER|$cid|$nowSec|${gzipB64(desc.description)}", SendTransportMode.LOCAL_DIRECT)
-                                }
-                                override fun onCreateSuccess(p0: SessionDescription?) {}
-                                override fun onCreateFailure(p0: String?) {}
-                                override fun onSetFailure(p0: String?) {}
-                            }, desc)
-                        }
-                        override fun onSetSuccess() {}
-                        override fun onCreateFailure(p0: String?) {}
-                        override fun onSetFailure(p0: String?) {}
-                    }, constraints)
-                }
-            }
-        }
     }
 
     fun closeLivePttChannel() {
-        if (_pttState.value.isTransmitting && !isPttWebRtcMode) VoiceNoteManager.cancelRecording()
+        if (_pttState.value.isTransmitting) VoiceNoteManager.cancelRecording()
         _pttState.value = LivePttState()
-        if (isPttWebRtcMode || _state.value.callId.startsWith("ptt_")) {
-            pttAppContext?.let { endCall(it, SendTransportMode.LOCAL_DIRECT) }
-            isPttWebRtcMode = false
-        }
+        isPttWebRtcMode = false
     }
 }
