@@ -15,8 +15,8 @@ android {
         applicationId = "com.desertcomm"
         minSdk = 26
         targetSdk = 37
-        versionCode = 150
-        versionName = "6.0.1"
+        versionCode = 151
+        versionName = "6.1.0"
     }
     dependenciesInfo {
         includeInApk = false

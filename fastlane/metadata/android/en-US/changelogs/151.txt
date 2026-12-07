@@ -1,0 +1,5 @@
+Farlo v6.1.0 — Architecture, Metadata Encryption & Off-Grid Upgrade:
+- Modularized MainActivity (3,454 -> 1,208 lines) into dedicated Compose screens and extracted EnvelopeCodec, BleHandshakeHandler, ChatHistoryStore, MessageNotificationHelper, and BlossomMediaClient.
+- Encrypted local social graph and metadata (contacts, nicknames, groups, bios, avatars) at rest using Android Keystore AES-256-GCM with domain-separated AAD and automatic atomic migration.
+- Added DoS-hardened UDP fragmentation/reassembly in WispLanMesh so ML-KEM PQ handshakes and group welcomes work over LAN/WISP.
+- Rebuilt libdesertcomm_v3.so with --remap-path-prefix (zero host build paths), exact 41/41 JNI parity, and added Blossom BUD-01/BUD-02 decentralized media client.

@@ -1,4 +1,4 @@
-# Farlo Messenger Protocol Specification (v6.0.0)
+# Farlo Messenger Protocol Specification (v6.1.0)
 
 ## 1. Identity Model
 - Self-certifying 128-bit identity (DC-<32 hex>) derived from BLAKE3(Ed25519_pub || X25519_pub) with no central server or phone number.

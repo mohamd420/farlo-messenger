@@ -1,6 +1,7 @@
 package com.desertcomm
 
 import com.desertcomm.core.EncryptedMediaTransfer
+import com.desertcomm.core.BlossomMediaClient
 import com.desertcomm.core.EnvelopeCodec
 import com.desertcomm.core.MediaActionsHelper
 import com.desertcomm.p2p.NostrCrypto
@@ -146,5 +147,15 @@ class FarloCoreUnitTest {
         assertEquals(setIn, EncryptedMetadataStore.deserializeSet(EncryptedMetadataStore.serializeSet(setIn)))
         val mapIn = mapOf("DC-AAA111" to "أحمد = صديق", "GRP-123" to "مجموعة العمل")
         assertEquals(mapIn, EncryptedMetadataStore.deserializeMap(EncryptedMetadataStore.serializeMap(mapIn)))
+    }
+
+    @Test
+    fun blossomMediaClient_verifiesSha256IntegrityAndRejectsTampering() {
+        val blob = "encrypted-media-payload-v61".toByteArray(Charsets.UTF_8)
+        val digest = BlossomMediaClient.sha256Hex(blob)
+        assertEquals(64, digest.length)
+        assertTrue(BlossomMediaClient.verifyBlobIntegrity(blob, digest))
+        assertTrue(!BlossomMediaClient.verifyBlobIntegrity(blob + byteArrayOf(1), digest))
+        assertTrue(!BlossomMediaClient.verifyBlobIntegrity(blob, "invalid-hash"))
     }
 }

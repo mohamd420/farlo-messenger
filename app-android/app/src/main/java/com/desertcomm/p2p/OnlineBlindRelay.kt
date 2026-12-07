@@ -385,7 +385,7 @@ object OnlineBlindRelay {
         if (torRequired && torReadyPort <= 0) return
         if (!enabled || !networkAvailable || subscribedTopics.isEmpty()) return
         runCatching { ntfyWs?.cancel() }
-        val wsBase = baseUrl.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://")
+        if (!baseUrl.startsWith("https://", ignoreCase = true)) return; val wsBase = baseUrl.replaceFirst("https://", "wss://", ignoreCase = true)
         val topicsPath = subscribedTopics.joinToString(",")
         val url = "$wsBase/$topicsPath/ws?since=12h"
         val req = Request.Builder().url(url).build()

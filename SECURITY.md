@@ -1,12 +1,12 @@
-# Security Policy — Farlo Messenger (v6.0.0)
+# Security Policy — Farlo Messenger (v6.1.0)
 
 ## Supported Version
 | Version | Status |
 |---|---|
-| `v6.0.0` | Active (Current Release) |
-| `< v6.0.0` | Unsupported |
+| `v6.1.0` | Active (Current Release) |
+| `< v6.1.0` | Unsupported |
 
-## Implemented Protections in v6.0.0
+## Implemented Protections in v6.1.0
 - **Open-Source Rust Core (`libdesertcomm_v3.so`)**: Compiled from `desertcomm-v3` (`cargo test -p blind-crypto -p dtn-router`) with `OsRng` for DTN nonces, `zeroize::Zeroizing` on FFI key buffers, per-session bounded BLE ephemeral key map (`bleComputeSharedKeyFor`), and `was_contributory()` checks across all X25519 Diffie-Hellman operations (including `PqRatchetSession::init_sender`, `hybrid_pq_initiate`, `hybrid_pq_respond`, and `dh_ratchet_step`).
 - **128-Bit Key-Bound Identity & Safety Numbers**: `DC-{32hex}` derived from `BLAKE3(Ed25519 || X25519)` with strict verification on QR scan and every message (`MSG2|v5`). Safety number verification requires a matching `verified_fp_*` fingerprint (and requires re-verifying Safety Numbers after backup restore for safety).
 - **1-to-1 Hybrid Post-Quantum Double Ratchet (`PQR2:`)**: `ML-KEM-768 + X25519`, atomic verify-before-commit decrypt, encrypted 40-byte headers, zero cleartext sender tags, and synchronous Keystore AES-GCM persistence with `pq_sess|<peerTag>` AAD.
@@ -15,11 +15,11 @@
 - **Local Storage & App Lock Hardening**: Android Keystore `AES-GCM` with strict AAD (one-time legacy migration, no plaintext fallback), monotonic `elapsedRealtime()` + `BOOT_COUNT` PIN lockout resistant to clock changes and reboots, masked PIN & backup password fields, private lock-screen notifications when locked, `FLAG_SECURE`, explicit cloud-backup/D2D exclusion, allowlisted backups excluding PIN hashes, and in-memory decryption/playback for `VOICE:`, `PTT:`, `HDVOICE`, and `HDIMG`.
 
 ## Known Architectural Limits & Planned for v6.1+
-- **Metadata Privacy:** Rotating BLE advertisement beacons and daily rotating Nostr pair/group tags (`pairDayTag` / `grpDayTag`) are implemented in v6.0.0; per-step `hdr_key` rotation and O(1) session tags (`PQR3:`) are planned for v6.1+.
+- **Metadata Privacy:** Rotating BLE advertisement beacons and daily rotating Nostr pair/group tags (`pairDayTag` / `grpDayTag`) are implemented in v6.1.0; per-step `hdr_key` rotation and O(1) session tags (`PQR3:`) are planned for v6.1+.
 - **Database & Group Protocol (`v6.1+`)**: `SQLCipher` database migration and full `OpenMLS` authenticated group membership.
 - **Assurance**: Reproducible CI builds (GitHub Actions / F-Droid) and an independent third-party cryptographic audit.
 
-> **Disclosure:** Farlo `v6.0.0` has undergone iterative static security audits and live device testing, but has **not** yet completed a formal independent third-party cryptographic audit.
+> **Disclosure:** Farlo `v6.1.0` has undergone iterative static security audits and live device testing, but has **not** yet completed a formal independent third-party cryptographic audit.
 
 ## Reporting a Vulnerability
 Please report security issues privately via GitHub Security Advisories on `mohamd420/farlo-messenger` before public disclosure.
