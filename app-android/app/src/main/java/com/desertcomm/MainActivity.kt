@@ -479,7 +479,6 @@ fun ChatApp(
                 add(Manifest.permission.NEARBY_WIFI_DEVICES)
             }
             add(Manifest.permission.RECORD_AUDIO)
-            add(Manifest.permission.ACCESS_FINE_LOCATION)
         }.toTypedArray()
     }
 
@@ -618,14 +617,16 @@ fun ChatApp(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
         permissionsGranted = results.values.all { it }
-        if (permissionsGranted) startFgService(isTacticalMode)
-        else BleManager.setStatus(SadaStrings.tr("يرجى منح صلاحيات البلوتوث والميكروفون", "Please grant Bluetooth & Mic permissions"))
+        ChatRepository.startEngine(context)
+        startFgService(isTacticalMode)
+        if (!permissionsGranted) BleManager.setStatus(SadaStrings.tr("يعمل أونلاين — امنح البلوتوث للعمل بدون إنترنت", "Online ready — grant Bluetooth for off-grid mode"))
     }
 
     LaunchedEffect(Unit) {
+        ChatRepository.startEngine(context)
+        startFgService(isTacticalMode)
         if (hasAllPermissions()) {
             permissionsGranted = true
-            startFgService(isTacticalMode)
         } else {
             permissionLauncher.launch(requiredPermissions)
         }

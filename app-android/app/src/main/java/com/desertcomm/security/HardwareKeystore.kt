@@ -58,7 +58,19 @@ object HardwareKeystore {
         if (encB64 != null && ivB64 != null) {
             return runCatching {
                 val iv = Base64.decode(ivB64, Base64.NO_WRAP); val enc = Base64.decode(encB64, Base64.NO_WRAP)
-                runCatching { val c = Cipher.getInstance("AES/GCM/NoPadding"); c.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, iv)); c.updateAAD("farlo_dtn_key_v6".toByteArray(Charsets.UTF_8)); c.doFinal(enc) }.getOrElse { val c2 = Cipher.getInstance("AES/GCM/NoPadding"); c2.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, iv)); val leg = c2.doFinal(enc); if (leg.size != 32) error("Invalid legacy DTN key"); val re = Cipher.getInstance("AES/GCM/NoPadding"); re.init(Cipher.ENCRYPT_MODE, hwKey); re.updateAAD("farlo_dtn_key_v6".toByteArray(Charsets.UTF_8)); val rw = re.doFinal(leg); prefs.edit().putString(KEY_WRAPPED_DTN, Base64.encodeToString(rw, Base64.NO_WRAP)).putString(KEY_WRAPPED_IV, Base64.encodeToString(re.iv, Base64.NO_WRAP)).commit(); leg }
+                runCatching { val c = Cipher.getInstance("AES/GCM/NoPadding")
+                c.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, iv))
+                c.updateAAD("farlo_dtn_key_v6".toByteArray(Charsets.UTF_8))
+                c.doFinal(enc) }.getOrElse { val c2 = Cipher.getInstance("AES/GCM/NoPadding")
+                c2.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, iv))
+                val leg = c2.doFinal(enc)
+                if (leg.size != 32) error("Invalid legacy DTN key")
+                val re = Cipher.getInstance("AES/GCM/NoPadding")
+                re.init(Cipher.ENCRYPT_MODE, hwKey)
+                re.updateAAD("farlo_dtn_key_v6".toByteArray(Charsets.UTF_8))
+                val rw = re.doFinal(leg)
+                prefs.edit().putString(KEY_WRAPPED_DTN, Base64.encodeToString(rw, Base64.NO_WRAP)).putString(KEY_WRAPPED_IV, Base64.encodeToString(re.iv, Base64.NO_WRAP)).commit()
+                leg }
             }.getOrElse { err ->
                 throw IllegalStateException("Keystore DTN key decrypt failed; refusing to overwrite existing key", err)
             }
@@ -130,7 +142,9 @@ object HardwareKeystore {
         }
         runCatching {
             val baos = java.io.ByteArrayOutputStream()
-            java.io.DataOutputStream(baos).use { dos -> dos.writeInt(capped.size); for (b in capped) { dos.writeInt(b.size); dos.write(b) } }
+            java.io.DataOutputStream(baos).use { dos -> dos.writeInt(capped.size)
+            for (b in capped) { dos.writeInt(b.size)
+            dos.write(b) } }
             val enc = encryptKeystoreAad(baos.toByteArray(), "farlo_dtn_queue_v6") ?: return@runCatching
             tmp.writeText(enc, Charsets.UTF_8)
             if (!tmp.renameTo(file)) { tmp.copyTo(file, overwrite = true); tmp.delete() }
@@ -255,7 +269,14 @@ object HardwareKeystore {
         val ct = raw.copyOfRange(1 + ivLen, raw.size)
         val hwKey = getOrCreateHardwareKey()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        runCatching { cipher.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, iv)); cipher.updateAAD("farlo_chat_history_v6".toByteArray(Charsets.UTF_8)); String(cipher.doFinal(ct), Charsets.UTF_8) }.getOrElse { val c2 = Cipher.getInstance("AES/GCM/NoPadding"); c2.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, iv)); val leg = String(c2.doFinal(ct), Charsets.UTF_8); if (!leg.trimStart().startsWith("{") && !leg.trimStart().startsWith("[") && !leg.startsWith("JSON_V5|")) error("Invalid history JSON"); saveEncryptedHistory(context, leg); leg }
+        runCatching { cipher.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, iv))
+        cipher.updateAAD("farlo_chat_history_v6".toByteArray(Charsets.UTF_8))
+        String(cipher.doFinal(ct), Charsets.UTF_8) }.getOrElse { val c2 = Cipher.getInstance("AES/GCM/NoPadding")
+        c2.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, iv))
+        val leg = String(c2.doFinal(ct), Charsets.UTF_8)
+        if (!leg.trimStart().startsWith("{") && !leg.trimStart().startsWith("[") && !leg.startsWith("JSON_V5|")) error("Invalid history JSON")
+        saveEncryptedHistory(context, leg)
+        leg }
     }.getOrNull()
 
     fun getOrCreateStaticKeypair(context: Context, keygen: () -> Pair<ByteArray, ByteArray>): Pair<ByteArray, ByteArray> {
@@ -268,7 +289,19 @@ object HardwareKeystore {
         if (encPrivB64 != null && ivB64 != null && pubB64 != null) {
             return runCatching {
                 val iv = Base64.decode(ivB64, Base64.NO_WRAP); val enc = Base64.decode(encPrivB64, Base64.NO_WRAP)
-                val priv = runCatching { val c = Cipher.getInstance("AES/GCM/NoPadding"); c.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, iv)); c.updateAAD("farlo_static_priv_v6".toByteArray(Charsets.UTF_8)); c.doFinal(enc) }.getOrElse { val c2 = Cipher.getInstance("AES/GCM/NoPadding"); c2.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, iv)); val leg = c2.doFinal(enc); if (leg.size != 32) error("Invalid legacy static key"); val re = Cipher.getInstance("AES/GCM/NoPadding"); re.init(Cipher.ENCRYPT_MODE, hwKey); re.updateAAD("farlo_static_priv_v6".toByteArray(Charsets.UTF_8)); val rw = re.doFinal(leg); prefs.edit().putString("wrapped_static_priv", Base64.encodeToString(rw, Base64.NO_WRAP)).putString("wrapped_static_iv", Base64.encodeToString(re.iv, Base64.NO_WRAP)).commit(); leg }
+                val priv = runCatching { val c = Cipher.getInstance("AES/GCM/NoPadding")
+                c.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, iv))
+                c.updateAAD("farlo_static_priv_v6".toByteArray(Charsets.UTF_8))
+                c.doFinal(enc) }.getOrElse { val c2 = Cipher.getInstance("AES/GCM/NoPadding")
+                c2.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, iv))
+                val leg = c2.doFinal(enc)
+                if (leg.size != 32) error("Invalid legacy static key")
+                val re = Cipher.getInstance("AES/GCM/NoPadding")
+                re.init(Cipher.ENCRYPT_MODE, hwKey)
+                re.updateAAD("farlo_static_priv_v6".toByteArray(Charsets.UTF_8))
+                val rw = re.doFinal(leg)
+                prefs.edit().putString("wrapped_static_priv", Base64.encodeToString(rw, Base64.NO_WRAP)).putString("wrapped_static_iv", Base64.encodeToString(re.iv, Base64.NO_WRAP)).commit()
+                leg }
                 val pub = Base64.decode(pubB64, Base64.NO_WRAP)
                 priv to pub
             }.getOrElse { err ->
@@ -421,7 +454,9 @@ object HardwareKeystore {
     fun getGroupKey(context: Context, groupId: String): ByteArray? {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val b64 = prefs.getString("grp_key_${groupId.trim().uppercase()}", null) ?: return null
-        val cleanId = groupId.trim().uppercase(); val raw = decryptKeystoreAad(b64, "grp_key|$cleanId")?.takeIf { it.size == 32 } ?: return null; return raw
+        val cleanId = groupId.trim().uppercase()
+        val raw = decryptKeystoreAad(b64, "grp_key|$cleanId")?.takeIf { it.size == 32 } ?: return null
+        return raw
     }
 
     fun getGroupEpoch(context: Context, groupId: String): Int {

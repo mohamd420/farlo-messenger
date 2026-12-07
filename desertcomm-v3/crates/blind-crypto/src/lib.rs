@@ -36,7 +36,10 @@ pub struct DerivedPrekey {
 
 impl PrekeyMasterChain {
     pub fn new(root_chain_key: [u8; 32]) -> Self {
-        Self { chain_key: root_chain_key, index: 0 }
+        Self {
+            chain_key: root_chain_key,
+            index: 0,
+        }
     }
 
     pub fn current_index(&self) -> u64 {
@@ -63,7 +66,10 @@ impl PrekeyMasterChain {
         next_chain.zeroize();
         self.index += 1;
 
-        DerivedPrekey { index: idx, key: derived }
+        DerivedPrekey {
+            index: idx,
+            key: derived,
+        }
     }
 }
 
@@ -79,8 +85,8 @@ pub enum TrustState {
 
 pub fn derive_sas_8_words(handshake_hash: &[u8; 32]) -> Result<[String; 8], CryptoError> {
     // نأخذ 128 بت من بصمة المصافحة (12 كلمة BIP-39) ونعرض أول 8 كلمات للتحقق البشري
-    let mnemonic = Mnemonic::from_entropy(&handshake_hash[0..16])
-        .map_err(|_| CryptoError::SasError)?;
+    let mnemonic =
+        Mnemonic::from_entropy(&handshake_hash[0..16]).map_err(|_| CryptoError::SasError)?;
     let words: Vec<String> = mnemonic.words().take(8).map(|w| w.to_string()).collect();
     words.try_into().map_err(|_| CryptoError::SasError)
 }
@@ -98,35 +104,63 @@ pub struct NoiseChannel {
 }
 
 impl NoiseChannel {
-    pub fn new_ik_initiator(local_priv: &[u8; 32], remote_pub: &[u8; 32]) -> Result<Self, CryptoError> {
+    pub fn new_ik_initiator(
+        local_priv: &[u8; 32],
+        remote_pub: &[u8; 32],
+    ) -> Result<Self, CryptoError> {
         let builder = snow::Builder::new(NOISE_IK_PARAMS.parse()?);
         let state = builder
             .local_private_key(local_priv)
             .remote_public_key(remote_pub)
             .build_initiator()?;
-        Ok(Self { state, trust: TrustState::UnverifiedAirLink })
+        Ok(Self {
+            state,
+            trust: TrustState::UnverifiedAirLink,
+        })
     }
 
     pub fn new_ik_responder(local_priv: &[u8; 32]) -> Result<Self, CryptoError> {
         let builder = snow::Builder::new(NOISE_IK_PARAMS.parse()?);
         let state = builder.local_private_key(local_priv).build_responder()?;
-        Ok(Self { state, trust: TrustState::UnverifiedAirLink })
+        Ok(Self {
+            state,
+            trust: TrustState::UnverifiedAirLink,
+        })
     }
 
     pub fn new_xx_initiator(local_priv: &[u8; 32]) -> Result<Self, CryptoError> {
         let builder = snow::Builder::new(NOISE_XX_PARAMS.parse()?);
         let state = builder.local_private_key(local_priv).build_initiator()?;
-        Ok(Self { state, trust: TrustState::UnverifiedAirLink })
+        Ok(Self {
+            state,
+            trust: TrustState::UnverifiedAirLink,
+        })
     }
 
     pub fn new_xx_responder(local_priv: &[u8; 32]) -> Result<Self, CryptoError> {
         let builder = snow::Builder::new(NOISE_XX_PARAMS.parse()?);
         let state = builder.local_private_key(local_priv).build_responder()?;
-        Ok(Self { state, trust: TrustState::UnverifiedAirLink })
+        Ok(Self {
+            state,
+            trust: TrustState::UnverifiedAirLink,
+        })
     }
 
-    pub fn trust_state(&self) -> TrustState { self.trust }
-    pub fn verify_out_of_band(&mut self, confirmed_words: &[String; 8]) -> Result<bool, CryptoError> { let expected = self.sas_words()?; if expected == *confirmed_words { self.trust = TrustState::Verified; Ok(true) } else { Ok(false) } }
+    pub fn trust_state(&self) -> TrustState {
+        self.trust
+    }
+    pub fn verify_out_of_band(
+        &mut self,
+        confirmed_words: &[String; 8],
+    ) -> Result<bool, CryptoError> {
+        let expected = self.sas_words()?;
+        if expected == *confirmed_words {
+            self.trust = TrustState::Verified;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
 
     pub fn sas_words(&self) -> Result<[String; 8], CryptoError> {
         let h = self.state.get_handshake_hash();
@@ -156,7 +190,8 @@ impl SpatioTemporalCrv {
         hour_counter: u64,
         total_rf_channels: u16,
     ) -> Result<Self, CryptoError> {
-        let unique_words: std::collections::HashSet<&str> = diceware_passphrase.split_whitespace().collect();
+        let unique_words: std::collections::HashSet<&str> =
+            diceware_passphrase.split_whitespace().collect();
         if unique_words.len() < 8 || diceware_passphrase.trim().len() < 32 {
             return Err(CryptoError::InsufficientCrvEntropy);
         }
@@ -176,7 +211,11 @@ impl SpatioTemporalCrv {
         let wake_second = key[2] % 60;
         let rendezvous_tag = u32::from_le_bytes([key[4], key[5], key[6], key[7]]);
 
-        Ok(Self { channel_index, wake_second, rendezvous_tag })
+        Ok(Self {
+            channel_index,
+            wake_second,
+            rendezvous_tag,
+        })
     }
 }
 
@@ -215,7 +254,8 @@ mod tests {
         let alice_kp = builder_kp.generate_keypair().unwrap();
         let bob_kp = builder_kp.generate_keypair().unwrap();
 
-        let mut alice = NoiseChannel::new_xx_initiator(&alice_kp.private.try_into().unwrap()).unwrap();
+        let mut alice =
+            NoiseChannel::new_xx_initiator(&alice_kp.private.try_into().unwrap()).unwrap();
         let mut bob = NoiseChannel::new_xx_responder(&bob_kp.private.try_into().unwrap()).unwrap();
         assert_eq!(alice.trust, TrustState::UnverifiedAirLink);
 
@@ -233,14 +273,22 @@ mod tests {
         bob.state.read_message(&buf1[..n3], &mut out).unwrap();
 
         assert_eq!(alice.sas_words().unwrap(), bob.sas_words().unwrap());
-        let sas = alice.sas_words().unwrap(); assert!(alice.verify_out_of_band(&sas).unwrap());
+        let sas = alice.sas_words().unwrap();
+        assert!(alice.verify_out_of_band(&sas).unwrap());
         assert_eq!(alice.trust, TrustState::Verified);
     }
 
     #[test]
     fn test_crv_high_entropy_enforced() {
         let nonce = [7u8; 16];
-        assert!(SpatioTemporalCrv::derive_rendezvous("only four words here", "37SBU1234", &nonce, 10, 64).is_err());
+        assert!(SpatioTemporalCrv::derive_rendezvous(
+            "only four words here",
+            "37SBU1234",
+            &nonce,
+            10,
+            64
+        )
+        .is_err());
 
         let ok = SpatioTemporalCrv::derive_rendezvous(
             "alpha bravo charlie delta echo foxtrot golf hotel",
@@ -248,7 +296,8 @@ mod tests {
             &nonce,
             10,
             64,
-        ).unwrap();
+        )
+        .unwrap();
         assert!(ok.channel_index < 64);
         assert!(ok.wake_second < 60);
     }

@@ -133,7 +133,9 @@ pub fn elligator2_encode(pub_u: &[u8; 32], rng: &mut impl RngCore) -> Option<[u8
 }
 
 /// توليد زوج مفاتيح X25519 يمتلك ممثل Elligator2 صالحاً
-pub fn generate_elligator2_keypair(rng: &mut (impl RngCore + rand::CryptoRng)) -> (StaticSecret, PublicKey, [u8; 32]) {
+pub fn generate_elligator2_keypair(
+    rng: &mut (impl RngCore + rand::CryptoRng),
+) -> (StaticSecret, PublicKey, [u8; 32]) {
     loop {
         let secret = StaticSecret::random_from_rng(&mut *rng);
         let public = PublicKey::from(&secret);

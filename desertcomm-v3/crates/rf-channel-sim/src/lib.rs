@@ -39,14 +39,22 @@ impl GilbertElliottChannel {
         let mut out = Vec::with_capacity(data.len());
         for &b in data {
             if self.in_bad_state {
-                if rng.gen_bool(self.p_bad_to_good) { self.in_bad_state = false; }
+                if rng.gen_bool(self.p_bad_to_good) {
+                    self.in_bad_state = false;
+                }
             } else if rng.gen_bool(self.p_good_to_bad) {
                 self.in_bad_state = true;
             }
-            let ber = if self.in_bad_state { self.ber_bad } else { self.ber_good };
+            let ber = if self.in_bad_state {
+                self.ber_bad
+            } else {
+                self.ber_good
+            };
             let mut corrupted = b;
             for bit in 0..8 {
-                if rng.gen_bool(ber) { corrupted ^= 1 << bit; }
+                if rng.gen_bool(ber) {
+                    corrupted ^= 1 << bit;
+                }
             }
             out.push(corrupted);
         }
@@ -54,7 +62,12 @@ impl GilbertElliottChannel {
     }
 }
 
-pub fn apply_watterson_hf(data: &[u8], fade_prob: f64, fade_len_bytes: usize, rng: &mut impl Rng) -> Vec<u8> {
+pub fn apply_watterson_hf(
+    data: &[u8],
+    fade_prob: f64,
+    fade_len_bytes: usize,
+    rng: &mut impl Rng,
+) -> Vec<u8> {
     let mut out = data.to_vec();
     let mut i = 0;
     while i < out.len() {
@@ -93,6 +106,10 @@ mod tests {
             }
         }
         let rate = (successes as f64) / (trials as f64);
-        assert!(rate > 0.99, "Recovery rate at BER 4e-2 was {:.2}%, expected > 99%", rate * 100.0);
+        assert!(
+            rate > 0.99,
+            "Recovery rate at BER 4e-2 was {:.2}%, expected > 99%",
+            rate * 100.0
+        );
     }
 }

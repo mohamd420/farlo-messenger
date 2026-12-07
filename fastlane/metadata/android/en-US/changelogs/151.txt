@@ -3,3 +3,4 @@ Farlo v6.1.0 — Architecture, Metadata Encryption & Off-Grid Upgrade:
 - Encrypted core local metadata (contacts, nicknames, groups, blocked list, bio, self avatar) at rest using Android Keystore AES-256-GCM with domain-separated AAD, atomic migration, and full encrypted backup round-trip support.
 - Added DoS-hardened UDP fragmentation/reassembly in WispLanMesh so ML-KEM PQ handshakes and group welcomes work over LAN/WISP.
 - Rebuilt libdesertcomm_v3.so with --remap-path-prefix (zero host build paths) and exact 41/41 JNI symbol parity.
+- Removed mandatory Location permission on Android 12+ so Farlo runs online & off-grid immediately even if optional permissions are declined.

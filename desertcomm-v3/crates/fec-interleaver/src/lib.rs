@@ -18,7 +18,11 @@ pub enum FecError {
 // المسار 1: RaptorQ Fountain Codes (RFC 6330)
 // ============================================================================
 
-pub fn raptorq_encode(data: &[u8], mtu: u16, repair_packets: u32) -> (ObjectTransmissionInformation, Vec<Vec<u8>>) {
+pub fn raptorq_encode(
+    data: &[u8],
+    mtu: u16,
+    repair_packets: u32,
+) -> (ObjectTransmissionInformation, Vec<Vec<u8>>) {
     let encoder = Encoder::with_defaults(data, mtu);
     let config = encoder.get_config();
     let packets: Vec<Vec<u8>> = encoder
@@ -29,7 +33,10 @@ pub fn raptorq_encode(data: &[u8], mtu: u16, repair_packets: u32) -> (ObjectTran
     (config, packets)
 }
 
-pub fn raptorq_decode(config: ObjectTransmissionInformation, packets: &[Vec<u8>]) -> Result<Vec<u8>, FecError> {
+pub fn raptorq_decode(
+    config: ObjectTransmissionInformation,
+    packets: &[Vec<u8>],
+) -> Result<Vec<u8>, FecError> {
     let mut decoder = Decoder::new(config);
     for raw in packets {
         let pkt = EncodingPacket::deserialize(raw);
@@ -86,7 +93,10 @@ pub fn matrix_interleave(blocks: &[Vec<u8>]) -> Result<Vec<Vec<u8>>, FecError> {
     Ok(frames)
 }
 
-pub fn matrix_deinterleave(frames: &[Option<Vec<u8>>], original_block_len: usize) -> (Vec<Vec<u8>>, Vec<u8>) {
+pub fn matrix_deinterleave(
+    frames: &[Option<Vec<u8>>],
+    original_block_len: usize,
+) -> (Vec<Vec<u8>>, Vec<u8>) {
     let mut blocks = vec![vec![0u8; original_block_len]; INTERLEAVER_DEPTH];
     let mut erasure_indices = Vec::new();
     for c in 0..original_block_len.min(frames.len()) {
@@ -233,7 +243,8 @@ mod tests {
         let blocks: Vec<Vec<u8>> = (0..INTERLEAVER_DEPTH)
             .map(|r| vec![(r as u8) + 10; 223])
             .collect();
-        let encoded_blocks: Vec<Vec<u8>> = blocks.iter().map(|b| rs_encode_block(b).unwrap()).collect();
+        let encoded_blocks: Vec<Vec<u8>> =
+            blocks.iter().map(|b| rs_encode_block(b).unwrap()).collect();
         let frames = matrix_interleave(&encoded_blocks).unwrap();
 
         let mut rx_frames: Vec<Option<Vec<u8>>> = frames.into_iter().map(Some).collect();

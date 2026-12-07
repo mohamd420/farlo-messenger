@@ -20,3 +20,6 @@ Farlo Messenger is a 100% FOSS (GPL-3.0-only) hybrid online/off-grid Android mes
 2. **1-to-1 Messaging**: `PQR2:` ML-KEM-768 + X25519 hybrid root (`farlo-v6-pq-hybrid-root`) -> atomic header-encrypted Double Ratchet -> signed `MSG2|v5|` envelope.
 3. **Group Messaging**: Ed25519-signed `SignedGroupRoster` bound to `sha256(groupKey)` and monotonic `epoch`, distributed strictly over `PQR2:`, with deterministic sender tags (`GRP2:`).
 4. **Transports**: Online via Nostr daily rotating tags (`pairDayTag`/`grpDayTag`) with optional fail-closed Tor; Off-grid via 168-byte signed BLE L2CAP handshakes, Wi-Fi Direct, WISP LAN multicast, and Blind-Hop DTN.
+
+## Historical Naming Compatibility
+The Android package ID (com.desertcomm) and internal prefixes (Sada*, SADA_BK2|) are intentionally preserved from the original project codename to guarantee seamless in-place app updates and encrypted backup compatibility for existing users.

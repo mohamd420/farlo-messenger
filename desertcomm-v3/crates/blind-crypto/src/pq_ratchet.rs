@@ -1,8 +1,11 @@
-use std::collections::{HashMap, VecDeque};
-use chacha20poly1305::{aead::{Aead, KeyInit, Payload}, ChaCha20Poly1305, Nonce};
-use ml_kem::{Encoded, EncodedSizeUser, KemCore, MlKem768};
+use chacha20poly1305::{
+    aead::{Aead, KeyInit, Payload},
+    ChaCha20Poly1305, Nonce,
+};
 use ml_kem::kem::{Decapsulate, Encapsulate};
+use ml_kem::{Encoded, EncodedSizeUser, KemCore, MlKem768};
 use rand::{rngs::OsRng, RngCore};
+use std::collections::{HashMap, VecDeque};
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -32,43 +35,104 @@ fn xor_header(hdr_key: &[u8; 32], nonce: &[u8; 12], input: &[u8; 40]) -> [u8; 40
     hasher.update(nonce);
     hasher.finalize_xof().fill(&mut mask);
     let mut out = [0u8; 40];
-    for i in 0..40 { out[i] = input[i] ^ mask[i]; }
+    for i in 0..40 {
+        out[i] = input[i] ^ mask[i];
+    }
     mask.zeroize();
     out
 }
 
-fn derive_hybrid_root(x_ss: &[u8; 32], pq_ss: &[u8], peer_ek: &[u8], ct: &[u8], init_x: &[u8; 32], resp_x: &[u8; 32]) -> [u8; 32] { let mut h = blake3::Hasher::new_derive_key("farlo-v6-pq-hybrid-root"); h.update(x_ss); h.update(pq_ss); h.update(init_x); h.update(resp_x); h.update(peer_ek); h.update(ct); let mut out = [0u8; 32]; out.copy_from_slice(h.finalize().as_bytes()); out }
+fn derive_hybrid_root(
+    x_ss: &[u8; 32],
+    pq_ss: &[u8],
+    peer_ek: &[u8],
+    ct: &[u8],
+    init_x: &[u8; 32],
+    resp_x: &[u8; 32],
+) -> [u8; 32] {
+    let mut h = blake3::Hasher::new_derive_key("farlo-v6-pq-hybrid-root");
+    h.update(x_ss);
+    h.update(pq_ss);
+    h.update(init_x);
+    h.update(resp_x);
+    h.update(peer_ek);
+    h.update(ct);
+    let mut out = [0u8; 32];
+    out.copy_from_slice(h.finalize().as_bytes());
+    out
+}
 
 pub fn mlkem768_keygen() -> (Zeroizing<Vec<u8>>, Vec<u8>) {
     let (dk, ek) = MlKem768::generate(&mut OsRng);
-    (Zeroizing::new(dk.as_bytes().as_slice().to_vec()), ek.as_bytes().as_slice().to_vec())
+    (
+        Zeroizing::new(dk.as_bytes().as_slice().to_vec()),
+        ek.as_bytes().as_slice().to_vec(),
+    )
 }
 
-pub fn hybrid_pq_initiate(peer_ek_bytes: &[u8], my_x_priv: &[u8; 32], peer_x_pub: &[u8; 32]) -> Result<(Vec<u8>, [u8; 32]), &'static str> {
-    let enc_ek: Encoded<<MlKem768 as KemCore>::EncapsulationKey> = peer_ek_bytes.try_into().map_err(|_| "bad mlkem ek len")?;
+pub fn hybrid_pq_initiate(
+    peer_ek_bytes: &[u8],
+    my_x_priv: &[u8; 32],
+    peer_x_pub: &[u8; 32],
+) -> Result<(Vec<u8>, [u8; 32]), &'static str> {
+    let enc_ek: Encoded<<MlKem768 as KemCore>::EncapsulationKey> =
+        peer_ek_bytes.try_into().map_err(|_| "bad mlkem ek len")?;
     let ek = <MlKem768 as KemCore>::EncapsulationKey::from_bytes(&enc_ek);
-    let (ct, pq_ss) = ek.encapsulate(&mut OsRng).map_err(|_| "mlkem encapsulate failed")?;
+    let (ct, pq_ss) = ek
+        .encapsulate(&mut OsRng)
+        .map_err(|_| "mlkem encapsulate failed")?;
 
     let sk = StaticSecret::from(*my_x_priv);
     let pk = PublicKey::from(*peer_x_pub);
     let x_ss = sk.diffie_hellman(&pk);
-    if !x_ss.was_contributory() { return Err("non-contributory X25519 key"); }
+    if !x_ss.was_contributory() {
+        return Err("non-contributory X25519 key");
+    }
 
-    let init_x = PublicKey::from(&sk); let root = derive_hybrid_root(x_ss.as_bytes(), pq_ss.as_slice(), peer_ek_bytes, ct.as_slice(), init_x.as_bytes(), peer_x_pub); Ok((ct.as_slice().to_vec(), root))
+    let init_x = PublicKey::from(&sk);
+    let root = derive_hybrid_root(
+        x_ss.as_bytes(),
+        pq_ss.as_slice(),
+        peer_ek_bytes,
+        ct.as_slice(),
+        init_x.as_bytes(),
+        peer_x_pub,
+    );
+    Ok((ct.as_slice().to_vec(), root))
 }
 
-pub fn hybrid_pq_respond(my_dk_bytes: &[u8], ct_bytes: &[u8], my_x_priv: &[u8; 32], peer_x_pub: &[u8; 32]) -> Result<[u8; 32], &'static str> {
-    let enc_dk: Encoded<<MlKem768 as KemCore>::DecapsulationKey> = my_dk_bytes.try_into().map_err(|_| "bad mlkem dk len")?;
+pub fn hybrid_pq_respond(
+    my_dk_bytes: &[u8],
+    ct_bytes: &[u8],
+    my_x_priv: &[u8; 32],
+    peer_x_pub: &[u8; 32],
+) -> Result<[u8; 32], &'static str> {
+    let enc_dk: Encoded<<MlKem768 as KemCore>::DecapsulationKey> =
+        my_dk_bytes.try_into().map_err(|_| "bad mlkem dk len")?;
     let dk = <MlKem768 as KemCore>::DecapsulationKey::from_bytes(&enc_dk);
     let ct: ml_kem::Ciphertext<MlKem768> = ct_bytes.try_into().map_err(|_| "bad mlkem ct len")?;
-    let pq_ss = dk.decapsulate(&ct).map_err(|_| "mlkem decapsulate failed")?;
+    let pq_ss = dk
+        .decapsulate(&ct)
+        .map_err(|_| "mlkem decapsulate failed")?;
 
     let sk = StaticSecret::from(*my_x_priv);
     let pk = PublicKey::from(*peer_x_pub);
     let x_ss = sk.diffie_hellman(&pk);
-    if !x_ss.was_contributory() { return Err("non-contributory X25519 key"); }
+    if !x_ss.was_contributory() {
+        return Err("non-contributory X25519 key");
+    }
 
-    let my_ek = dk.encapsulation_key().as_bytes(); let resp_x = PublicKey::from(&sk); let root = derive_hybrid_root(x_ss.as_bytes(), pq_ss.as_slice(), my_ek.as_slice(), ct_bytes, peer_x_pub, resp_x.as_bytes()); Ok(root)
+    let my_ek = dk.encapsulation_key().as_bytes();
+    let resp_x = PublicKey::from(&sk);
+    let root = derive_hybrid_root(
+        x_ss.as_bytes(),
+        pq_ss.as_slice(),
+        my_ek.as_slice(),
+        ct_bytes,
+        peer_x_pub,
+        resp_x.as_bytes(),
+    );
+    Ok(root)
 }
 
 #[derive(Clone)]
@@ -93,26 +157,41 @@ pub struct PqRatchetSession {
 impl Drop for PqRatchetSession {
     fn drop(&mut self) {
         self.root_key.zeroize();
-        if let Some(ref mut k) = self.hks { k.zeroize(); }
+        if let Some(ref mut k) = self.hks {
+            k.zeroize();
+        }
         self.nhks.zeroize();
-        if let Some(ref mut k) = self.hkr { k.zeroize(); }
+        if let Some(ref mut k) = self.hkr {
+            k.zeroize();
+        }
         self.nhkr.zeroize();
         self.dh_priv.zeroize();
-        if let Some(ref mut k) = self.send_ck { k.zeroize(); }
-        if let Some(ref mut k) = self.recv_ck { k.zeroize(); }
-        for (_, v) in self.skipped.iter_mut() { v.zeroize(); }
+        if let Some(ref mut k) = self.send_ck {
+            k.zeroize();
+        }
+        if let Some(ref mut k) = self.recv_ck {
+            k.zeroize();
+        }
+        for (_, v) in self.skipped.iter_mut() {
+            v.zeroize();
+        }
     }
 }
 
 impl PqRatchetSession {
-    pub fn init_sender(shared_root: [u8; 32], peer_ratchet_pub: [u8; 32]) -> Result<Self, &'static str> {
+    pub fn init_sender(
+        shared_root: [u8; 32],
+        peer_ratchet_pub: [u8; 32],
+    ) -> Result<Self, &'static str> {
         let hks_init = blake3::derive_key("farlo-v6-init-hks-a2b", &shared_root);
         let hkr_init = blake3::derive_key("farlo-v6-init-hks-b2a", &shared_root);
         let nhkr_init = blake3::derive_key("farlo-v6-init-nhk-b2a", &shared_root);
         let sk = StaticSecret::random_from_rng(OsRng);
         let pub_k = PublicKey::from(&sk);
         let dh = sk.diffie_hellman(&PublicKey::from(peer_ratchet_pub));
-        if !dh.was_contributory() { return Err("non-contributory peer ratchet key"); }
+        if !dh.was_contributory() {
+            return Err("non-contributory peer ratchet key");
+        }
         let (rk, sck, nhks) = kdf_rk(&shared_root, dh.as_bytes());
         Ok(Self {
             root_key: rk,
@@ -125,7 +204,9 @@ impl PqRatchetSession {
             peer_dh_pub: Some(peer_ratchet_pub),
             send_ck: Some(sck),
             recv_ck: Some(blake3::derive_key("farlo-v49-init-b2a", &shared_root)),
-            ns: 0, nr: 0, pn: 0,
+            ns: 0,
+            nr: 0,
+            pn: 0,
             skipped: HashMap::new(),
             skipped_order: VecDeque::new(),
         })
@@ -148,7 +229,9 @@ impl PqRatchetSession {
             peer_dh_pub: None,
             send_ck: Some(blake3::derive_key("farlo-v49-init-b2a", &shared_root)),
             recv_ck: None,
-            ns: 0, nr: 0, pn: 0,
+            ns: 0,
+            nr: 0,
+            pn: 0,
             skipped: HashMap::new(),
             skipped_order: VecDeque::new(),
         }
@@ -168,17 +251,30 @@ impl PqRatchetSession {
             | (if self.hks.is_some() { 8 } else { 0 })
             | (if self.hkr.is_some() { 16 } else { 0 });
         out.push(flags);
-        if let Some(k) = &self.peer_dh_pub { out.extend_from_slice(k); }
-        if let Some(k) = &self.send_ck { out.extend_from_slice(k); }
-        if let Some(k) = &self.recv_ck { out.extend_from_slice(k); }
-        if let Some(k) = &self.hks { out.extend_from_slice(k); }
-        if let Some(k) = &self.hkr { out.extend_from_slice(k); }
+        if let Some(k) = &self.peer_dh_pub {
+            out.extend_from_slice(k);
+        }
+        if let Some(k) = &self.send_ck {
+            out.extend_from_slice(k);
+        }
+        if let Some(k) = &self.recv_ck {
+            out.extend_from_slice(k);
+        }
+        if let Some(k) = &self.hks {
+            out.extend_from_slice(k);
+        }
+        if let Some(k) = &self.hkr {
+            out.extend_from_slice(k);
+        }
         out.extend_from_slice(&self.ns.to_be_bytes());
         out.extend_from_slice(&self.nr.to_be_bytes());
         out.extend_from_slice(&self.pn.to_be_bytes());
         let cnt = self.skipped.len().min(MAX_SKIP) as u16;
         out.extend_from_slice(&cnt.to_be_bytes());
-        for key @ (pk, n) in self.skipped_order.iter().take(MAX_SKIP) { let Some(mk) = self.skipped.get(key) else { continue };
+        for key @ (pk, n) in self.skipped_order.iter().take(MAX_SKIP) {
+            let Some(mk) = self.skipped.get(key) else {
+                continue;
+            };
             out.extend_from_slice(pk);
             out.extend_from_slice(&n.to_be_bytes());
             out.extend_from_slice(mk);
@@ -187,11 +283,15 @@ impl PqRatchetSession {
     }
 
     pub fn import_bytes(data: &[u8]) -> Result<Self, &'static str> {
-        if data.len() < 1 + 160 + 1 + 14 || (data[0] != 0xF3 && data[0] != 0xF4) { return Err("bad pq state header"); }
+        if data.len() < 1 + 160 + 1 + 14 || (data[0] != 0xF3 && data[0] != 0xF4) {
+            return Err("bad pq state header");
+        }
         let version = data[0];
         let mut off = 1usize;
         let take32 = |d: &[u8], o: &mut usize| -> Result<[u8; 32], &'static str> {
-            if *o + 32 > d.len() { return Err("truncated pq state"); }
+            if *o + 32 > d.len() {
+                return Err("truncated pq state");
+            }
             let mut b = [0u8; 32];
             b.copy_from_slice(&d[*o..*o + 32]);
             *o += 32;
@@ -202,32 +302,77 @@ impl PqRatchetSession {
         let nhkr = take32(data, &mut off)?;
         let dh_priv = take32(data, &mut off)?;
         let dh_pub = take32(data, &mut off)?;
-        if off >= data.len() { return Err("missing flags"); }
+        if off >= data.len() {
+            return Err("missing flags");
+        }
         let flags = data[off];
         off += 1;
-        let peer_dh_pub = if (flags & 1) != 0 { Some(take32(data, &mut off)?) } else { None };
-        let send_ck = if (flags & 2) != 0 { Some(take32(data, &mut off)?) } else { None };
-        let recv_ck = if (flags & 4) != 0 { Some(take32(data, &mut off)?) } else { None };
-        let hks = if (flags & 8) != 0 { Some(take32(data, &mut off)?) } else { None };
-        let hkr = if (flags & 16) != 0 { Some(take32(data, &mut off)?) } else { None };
-        if off + 14 > data.len() { return Err("truncated counters"); }
+        let peer_dh_pub = if (flags & 1) != 0 {
+            Some(take32(data, &mut off)?)
+        } else {
+            None
+        };
+        let send_ck = if (flags & 2) != 0 {
+            Some(take32(data, &mut off)?)
+        } else {
+            None
+        };
+        let recv_ck = if (flags & 4) != 0 {
+            Some(take32(data, &mut off)?)
+        } else {
+            None
+        };
+        let hks = if (flags & 8) != 0 {
+            Some(take32(data, &mut off)?)
+        } else {
+            None
+        };
+        let hkr = if (flags & 16) != 0 {
+            Some(take32(data, &mut off)?)
+        } else {
+            None
+        };
+        if off + 14 > data.len() {
+            return Err("truncated counters");
+        }
         let ns = u32::from_be_bytes(data[off..off + 4].try_into().map_err(|_| "ns")?);
         let nr = u32::from_be_bytes(data[off + 4..off + 8].try_into().map_err(|_| "nr")?);
         let pn = u32::from_be_bytes(data[off + 8..off + 12].try_into().map_err(|_| "pn")?);
-        let cnt = u16::from_be_bytes(data[off + 12..off + 14].try_into().map_err(|_| "cnt")?) as usize;
+        let cnt =
+            u16::from_be_bytes(data[off + 12..off + 14].try_into().map_err(|_| "cnt")?) as usize;
         off += 14;
-        if cnt > MAX_SKIP || off + cnt * 68 > data.len() { return Err("bad skipped len"); }
-        let mut skipped = HashMap::with_capacity(cnt); let mut skipped_order = VecDeque::with_capacity(cnt);
+        if cnt > MAX_SKIP || off + cnt * 68 > data.len() {
+            return Err("bad skipped len");
+        }
+        let mut skipped = HashMap::with_capacity(cnt);
+        let mut skipped_order = VecDeque::with_capacity(cnt);
         for _ in 0..cnt {
             let hk_or_pk = take32(data, &mut off)?;
             let n = u32::from_be_bytes(data[off..off + 4].try_into().map_err(|_| "sn")?);
             off += 4;
             let mk = take32(data, &mut off)?;
             if version == 0xF4 {
-                skipped.insert((hk_or_pk, n), mk); skipped_order.push_back((hk_or_pk, n));
+                skipped.insert((hk_or_pk, n), mk);
+                skipped_order.push_back((hk_or_pk, n));
             }
         }
-        Ok(Self { root_key, hks, nhks, hkr, nhkr, dh_priv, dh_pub, peer_dh_pub, send_ck, recv_ck, ns, nr, pn, skipped, skipped_order })
+        Ok(Self {
+            root_key,
+            hks,
+            nhks,
+            hkr,
+            nhkr,
+            dh_priv,
+            dh_pub,
+            peer_dh_pub,
+            send_ck,
+            recv_ck,
+            ns,
+            nr,
+            pn,
+            skipped,
+            skipped_order,
+        })
     }
 
     pub fn encrypt(&mut self, plaintext: &[u8]) -> Result<Vec<u8>, &'static str> {
@@ -249,7 +394,14 @@ impl PqRatchetSession {
 
         let mk = Zeroizing::new(mk);
         let cipher = ChaCha20Poly1305::new_from_slice(&*mk).map_err(|_| "cipher init")?;
-        let ct = cipher.encrypt(Nonce::from_slice(&nonce_bytes), Payload { msg: plaintext, aad: &hdr })
+        let ct = cipher
+            .encrypt(
+                Nonce::from_slice(&nonce_bytes),
+                Payload {
+                    msg: plaintext,
+                    aad: &hdr,
+                },
+            )
             .map_err(|_| "encrypt failed")?;
 
         let mut out = Vec::with_capacity(12 + 40 + ct.len());
@@ -260,20 +412,31 @@ impl PqRatchetSession {
     }
 
     fn skip_message_keys(&mut self, until: u32) -> Result<(), &'static str> {
-        if until < self.nr { return Err("stale or replayed message number"); }
-        if (until - self.nr) as usize > MAX_JUMP { return Err("skip window exceeded"); }
+        if until < self.nr {
+            return Err("stale or replayed message number");
+        }
+        if (until - self.nr) as usize > MAX_JUMP {
+            return Err("skip window exceeded");
+        }
         if let Some(hkr) = self.hkr {
             while self.nr < until {
                 if self.skipped.len() >= MAX_SKIP {
-                    if let Some(evict_k) = self.skipped_order.pop_front().or_else(|| self.skipped.keys().next().copied()) {
-                        if let Some(mut old_mk) = self.skipped.remove(&evict_k) { old_mk.zeroize(); }
+                    if let Some(evict_k) = self
+                        .skipped_order
+                        .pop_front()
+                        .or_else(|| self.skipped.keys().next().copied())
+                    {
+                        if let Some(mut old_mk) = self.skipped.remove(&evict_k) {
+                            old_mk.zeroize();
+                        }
                     }
                 }
                 let mut ck = self.recv_ck.ok_or("recv chain missing")?;
                 let (next_ck, mk) = kdf_ck(&ck);
                 ck.zeroize();
                 self.recv_ck = Some(next_ck);
-                self.skipped.insert((hkr, self.nr), mk); self.skipped_order.push_back((hkr, self.nr));
+                self.skipped.insert((hkr, self.nr), mk);
+                self.skipped_order.push_back((hkr, self.nr));
                 self.nr = self.nr.checked_add(1).ok_or("recv counter overflow")?;
             }
         }
@@ -281,7 +444,9 @@ impl PqRatchetSession {
     }
 
     pub fn decrypt(&mut self, packet: &[u8]) -> Result<Vec<u8>, &'static str> {
-        if packet.len() < 12 + 40 + 16 { return Err("packet too short"); }
+        if packet.len() < 12 + 40 + 16 {
+            return Err("packet too short");
+        }
         let nonce_arr: [u8; 12] = packet[0..12].try_into().map_err(|_| "bad nonce")?;
         let enc_hdr: [u8; 40] = packet[12..52].try_into().map_err(|_| "bad enc_hdr")?;
         let nonce = Nonce::from_slice(&nonce_arr);
@@ -301,7 +466,10 @@ impl PqRatchetSession {
                 let cipher = ChaCha20Poly1305::new_from_slice(&mk).map_err(|_| "cipher init")?;
                 if let Ok(pt) = cipher.decrypt(nonce, Payload { msg: ct, aad: &hdr }) {
                     mk.zeroize();
-                    if let Some(mut old) = self.skipped.remove(&(cand_hk, n)) { old.zeroize(); }; self.skipped_order.retain(|k| k != &(cand_hk, n));
+                    if let Some(mut old) = self.skipped.remove(&(cand_hk, n)) {
+                        old.zeroize();
+                    };
+                    self.skipped_order.retain(|k| k != &(cand_hk, n));
                     return Ok(pt);
                 }
                 mk.zeroize();
@@ -314,7 +482,10 @@ impl PqRatchetSession {
             let mut hdr_pub = [0u8; 32];
             hdr_pub.copy_from_slice(&hdr[0..32]);
             let n = u32::from_be_bytes(hdr[36..40].try_into().map_err(|_| "bad n")?);
-            if Some(hdr_pub) == self.peer_dh_pub && n >= self.nr && ((n - self.nr) as usize) <= MAX_JUMP {
+            if Some(hdr_pub) == self.peer_dh_pub
+                && n >= self.nr
+                && ((n - self.nr) as usize) <= MAX_JUMP
+            {
                 let mut trial = self.clone();
                 trial.skip_message_keys(n)?;
                 let mut ck = trial.recv_ck.ok_or("recv chain missing")?;
@@ -338,7 +509,9 @@ impl PqRatchetSession {
         hdr_pub.copy_from_slice(&hdr[0..32]);
         let pn = u32::from_be_bytes(hdr[32..36].try_into().map_err(|_| "bad pn")?);
         let n = u32::from_be_bytes(hdr[36..40].try_into().map_err(|_| "bad n")?);
-        if (n as usize) > MAX_JUMP { return Err("skip window exceeded"); }
+        if (n as usize) > MAX_JUMP {
+            return Err("skip window exceeded");
+        }
         if self.peer_dh_pub.is_some() && (pn < self.nr || ((pn - self.nr) as usize) > MAX_JUMP) {
             return Err("invalid previous chain len");
         }
@@ -358,7 +531,9 @@ impl PqRatchetSession {
 
         let mk = Zeroizing::new(mk);
         let cipher = ChaCha20Poly1305::new_from_slice(&*mk).map_err(|_| "cipher init")?;
-        let pt = cipher.decrypt(nonce, Payload { msg: ct, aad: &hdr }).map_err(|_| "aead verify failed")?;
+        let pt = cipher
+            .decrypt(nonce, Payload { msg: ct, aad: &hdr })
+            .map_err(|_| "aead verify failed")?;
 
         *self = trial;
         Ok(pt)
@@ -373,7 +548,9 @@ impl PqRatchetSession {
 
         let sk_old = StaticSecret::from(self.dh_priv);
         let dh_recv = sk_old.diffie_hellman(&PublicKey::from(peer_pub));
-        if !dh_recv.was_contributory() { return Err("non-contributory peer DH key"); }
+        if !dh_recv.was_contributory() {
+            return Err("non-contributory peer DH key");
+        }
         let (mut rk1, rck, new_nhkr) = kdf_rk(&self.root_key, dh_recv.as_bytes());
         self.recv_ck = Some(rck);
         self.nhkr = new_nhkr;
@@ -381,7 +558,9 @@ impl PqRatchetSession {
         let sk_new = StaticSecret::random_from_rng(OsRng);
         let pub_new = PublicKey::from(&sk_new);
         let dh_send = sk_new.diffie_hellman(&PublicKey::from(peer_pub));
-        if !dh_send.was_contributory() { return Err("non-contributory peer DH key"); }
+        if !dh_send.was_contributory() {
+            return Err("non-contributory peer DH key");
+        }
         let (rk2, sck, new_nhks) = kdf_rk(&rk1, dh_send.as_bytes());
         rk1.zeroize();
         self.root_key = rk2;
@@ -416,7 +595,9 @@ mod tests {
         let mut bob = PqRatchetSession::init_receiver(root_b, eph_b_sk.to_bytes());
 
         let m1 = alice.encrypt(b"hello-pq").unwrap();
-        assert!(!m1.windows(32).any(|w| w == pk_a.as_bytes() || w == pk_b.as_bytes()));
+        assert!(!m1
+            .windows(32)
+            .any(|w| w == pk_a.as_bytes() || w == pk_b.as_bytes()));
 
         let mut forged = m1.clone();
         forged[55] ^= 0xFF;
@@ -469,7 +650,10 @@ mod tests {
 
         // Export/import roundtrip to verify persistence of historical hkr
         let mut bob_reloaded = PqRatchetSession::import_bytes(&bob.export_bytes()).unwrap();
-        assert_eq!(bob_reloaded.decrypt(&a0_delayed).unwrap(), b"delayed-epoch-1");
+        assert_eq!(
+            bob_reloaded.decrypt(&a0_delayed).unwrap(),
+            b"delayed-epoch-1"
+        );
         // Replay of delayed message must fail
         assert!(bob_reloaded.decrypt(&a0_delayed).is_err());
     }

@@ -5,7 +5,9 @@ use thiserror::Error;
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum MediaError {
-    #[error("AI-restored portrait images are prohibited in HostileTactical mode; use TacticalExact.")]
+    #[error(
+        "AI-restored portrait images are prohibited in HostileTactical mode; use TacticalExact."
+    )]
     VisualPortraitBlockedInTacticalMode,
 }
 
@@ -52,11 +54,13 @@ pub fn prepare_image_envelope(
             watermark: None,
             payload: encoded_bytes,
         }),
-        (OperationalMode::ExpeditionSar, ImageMode::VisualPortraitAiRestored) => Ok(ImageEnvelope {
-            mode: ImageMode::VisualPortraitAiRestored,
-            watermark: Some("[AI-RESTORED PREVIEW]"),
-            payload: encoded_bytes,
-        }),
+        (OperationalMode::ExpeditionSar, ImageMode::VisualPortraitAiRestored) => {
+            Ok(ImageEnvelope {
+                mode: ImageMode::VisualPortraitAiRestored,
+                watermark: Some("[AI-RESTORED PREVIEW]"),
+                payload: encoded_bytes,
+            })
+        }
     }
 }
 
@@ -77,7 +81,8 @@ mod tests {
             OperationalMode::HostileTactical,
             ImageMode::TacticalExactLossless,
             vec![1, 2, 3],
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(exact.watermark, None);
     }
 
@@ -87,7 +92,8 @@ mod tests {
             OperationalMode::ExpeditionSar,
             ImageMode::VisualPortraitAiRestored,
             vec![4, 5, 6],
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(env.watermark, Some("[AI-RESTORED PREVIEW]"));
     }
 }
