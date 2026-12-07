@@ -5,6 +5,7 @@ import com.desertcomm.core.EnvelopeCodec
 import com.desertcomm.core.MediaActionsHelper
 import com.desertcomm.p2p.NostrCrypto
 import com.desertcomm.p2p.OnlineBlindRelay
+import com.desertcomm.p2p.WispLanMesh
 import com.desertcomm.security.HardwareKeystore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -108,5 +109,33 @@ class FarloCoreUnitTest {
         val t2 = EnvelopeCodec.blindDestTag("  DC-ABCDEF123456  ")
         assertEquals(16, t1.length)
         assertEquals(t1, t2)
+    }
+
+    @Test
+    fun wispLanMesh_smallEnvelope_staysSingleDatagram() {
+        val env = "DTN|12345678|ABCD1234ABCD1234|0|hello"
+        val frames = WispLanMesh.fragmentEnvelope(env)
+        assertEquals(1, frames.size)
+        assertEquals(env, WispLanMesh.ingestPacket(frames[0]))
+    }
+
+    @Test
+    fun wispLanMesh_largePqEnvelope_fragmentsAndReassemblesOutOfOrder() {
+        val big = "DTN|12345678|ABCD1234ABCD1234|0|" + "A".repeat(3600)
+        val frames = WispLanMesh.fragmentEnvelope(big)
+        assertTrue(frames.size >= 4)
+        assertTrue(frames.all { it.toByteArray(Charsets.UTF_8).size <= 1400 })
+        var assembled: String? = null
+        for (f in frames.reversed()) {
+            assembled = WispLanMesh.ingestPacket(f, 50_000L)
+        }
+        assertEquals(big, assembled)
+    }
+
+    @Test
+    fun wispLanMesh_rejectsOversizedOrMalformedChunks() {
+        assertEquals(0, WispLanMesh.fragmentEnvelope("DTN|" + "X".repeat(35_000)).size)
+        assertEquals(null, WispLanMesh.ingestPacket("WCHK|bad|0|2|abc"))
+        assertEquals(null, WispLanMesh.ingestPacket("WCHK|12345678|99|2|abc"))
     }
 }

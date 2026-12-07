@@ -532,7 +532,7 @@ internal fun ChatScreen(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            SendTransportMode.entries.forEach { mode ->
+                            SendTransportMode.entries.filter { it != SendTransportMode.SATELLITE_NTN && it != SendTransportMode.TACTICAL_RADIO }.forEach { mode ->
                                 FilterChip(
                                     selected = sendMode == mode,
                                     onClick = {
