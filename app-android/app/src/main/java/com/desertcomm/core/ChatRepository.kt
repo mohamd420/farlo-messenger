@@ -3989,7 +3989,7 @@ object ChatRepository {
                         )
                         return@execute
                     }
-                    if (isStrictPqMode(appContext) && !controlBody.startsWith("PQ_")) return@execute
+                    val isPqHandshake = controlBody == "PQ_RESET" || controlBody.startsWith("PQ_OFFER|") || controlBody.startsWith("PQ_ACCEPT|"); if (isStrictPqMode(appContext) && !isPqHandshake) return@execute
                         val box = NativeBridgeV3.sealToRecipient(
                         recipientPub,
                         padEnvelopePayload(innerPayload).toByteArray(Charsets.UTF_8)
