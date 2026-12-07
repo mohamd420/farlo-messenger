@@ -92,6 +92,13 @@ import com.desertcomm.ui.AcousticWaveformPlayer
 import com.desertcomm.ui.RelayConstellationDialog
 import com.desertcomm.ui.SadaPulsePill
 import com.desertcomm.ui.SadaStrings
+import com.desertcomm.ui.FarloStatusTicks
+import com.desertcomm.ui.avatarBrushFor
+import com.desertcomm.ui.screens.BatteryOptimizationDialog
+import com.desertcomm.ui.screens.DisablePinDialog
+import com.desertcomm.ui.screens.MyQrDialog
+import com.desertcomm.ui.screens.QrSourceDialog
+import com.desertcomm.ui.screens.SetPinDialog
 import com.desertcomm.ui.MeshDiagnosticsDialog
 import com.desertcomm.ui.SafetyNumberDialog
 import com.desertcomm.security.SafetyNumberHelper
@@ -159,35 +166,6 @@ private val TelegramLightScheme = lightColorScheme(
     outline = Color(0xFF64748B)
 )
 
-@Composable
-private fun FarloStatusTicks(statusBadge: String, onImage: Boolean = false) {
-    if (statusBadge.isEmpty()) return
-    val isRead = statusBadge == "✓✓R"
-    val display = if (isRead) "✓✓" else statusBadge
-    val color = when {
-        isRead -> Color(0xFF34D399)
-        onImage -> Color.White.copy(alpha = 0.88f)
-        else -> MaterialTheme.colorScheme.outline
-    }
-    Text(
-        text = display,
-        style = MaterialTheme.typography.labelSmall,
-        fontWeight = if (isRead) FontWeight.Bold else FontWeight.Normal,
-        color = color
-    )
-}
-
-private val AvatarGradients = listOf(
-    listOf(Color(0xFF4FACFE), Color(0xFF00F2FE)),
-    listOf(Color(0xFF43E97B), Color(0xFF38F9D7)),
-    listOf(Color(0xFFFA709A), Color(0xFFFEE140)),
-    listOf(Color(0xFF667EEA), Color(0xFF764BA2)),
-    listOf(Color(0xFFF093FB), Color(0xFFF5576C)),
-    listOf(Color(0xFF30CFD0), Color(0xFF330867))
-)
-
-private fun avatarBrushFor(id: String): Brush =
-    Brush.linearGradient(AvatarGradients[abs(id.hashCode()) % AvatarGradients.size])
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -953,78 +931,10 @@ fun ChatApp(
         }
     }
     if (showSetPinDialog) {
-        AlertDialog(
-            onDismissRequest = { showSetPinDialog = false },
-            title = { Text(SadaStrings.tr("تعيين رمز قفل التطبيق", "Set App Lock PIN")) },
-            text = {
-                OutlinedTextField(
-                    value = newPinInput,
-                    onValueChange = { if (it.length <= 6 && it.all { ch -> ch.isDigit() }) newPinInput = it },
-                    label = { Text(SadaStrings.tr("أدخل 4 إلى 6 أرقام", "Enter 4 to 6 digits")) },
-                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                    singleLine = true
-                )
-            },
-            confirmButton = {
-                Button(onClick = {
-                    if (newPinInput.length >= 4) {
-                        HardwareKeystore.setAppLockPin(context, newPinInput); newPinInput = ""
-                        appLockEnabled = true
-                        showSetPinDialog = false
-                        BleManager.setStatus(SadaStrings.tr("تم تفعيل قفل التطبيق بنجاح", "App Lock enabled"))
-                    }
-                }) { Text(SadaStrings.tr("حفظ", "Save")) }
-            },
-            dismissButton = { TextButton(onClick = { showSetPinDialog = false }) { Text(SadaStrings.current().cancel) } }
-        )
+        SetPinDialog(context = context, onDismiss = { showSetPinDialog = false }, onPinEnabled = { appLockEnabled = true; showSetPinDialog = false })
     }
-
     if (showDisablePinDialog) {
-        AlertDialog(
-            onDismissRequest = { showDisablePinDialog = false },
-            title = { Text(SadaStrings.tr("تأكيد إيقاف قفل التطبيق", "Confirm Disable App Lock")) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = disablePinInput,
-                        onValueChange = {
-                            if (it.length <= 6 && it.all { ch -> ch.isDigit() }) {
-                                disablePinInput = it
-                                disablePinErr = false
-                            }
-                        },
-                        label = { Text(SadaStrings.tr("أدخل الرمز الحالي", "Enter current PIN")) },
-                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                        singleLine = true,
-                        isError = disablePinErr
-                    )
-                    if (disablePinErr) Text(SadaStrings.current().wrongPin, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    val remMs = HardwareKeystore.getPinLockoutRemainingMs(context)
-                    if (remMs > 0L) {
-                        val waitSec = ((remMs + 999L) / 1000L).coerceAtLeast(1L)
-                        android.widget.Toast.makeText(context, SadaStrings.tr("انتظر $waitSec ثانية", "Wait ${waitSec}s"), android.widget.Toast.LENGTH_SHORT).show()
-                        disablePinInput = ""
-                        return@Button
-                    }
-                    if (HardwareKeystore.verifyAppLockPin(context, disablePinInput)) {
-                        HardwareKeystore.resetPinFailures(context)
-                        HardwareKeystore.setAppLockPin(context, null)
-                        appLockEnabled = false
-                        showDisablePinDialog = false
-                        BleManager.setStatus(SadaStrings.tr("تم إيقاف قفل التطبيق", "App Lock disabled"))
-                    } else {
-                        HardwareKeystore.recordPinFailure(context)
-                        disablePinErr = true
-                        disablePinInput = ""
-                    }
-                }) { Text(SadaStrings.tr("تأكيد", "Confirm")) }
-            },
-            dismissButton = { TextButton(onClick = { showDisablePinDialog = false }) { Text(SadaStrings.current().cancel) } }
-        )
+        DisablePinDialog(context = context, onDismiss = { showDisablePinDialog = false }, onPinDisabled = { appLockEnabled = false; showDisablePinDialog = false })
     }
 
     if (showChatInfoDialog && activeChatId != null) {
@@ -1398,66 +1308,10 @@ fun ChatApp(
     }
 
     if (showQrSourceDialog) {
-        AlertDialog(
-            onDismissRequest = { showQrSourceDialog = false },
-            title = { Text(SadaStrings.tr("إضافة عبر QR", "Add via QR")) },
-            text = { Text(SadaStrings.tr("اختر مسح الرمز بالكاميرا أو استيراد صورة بطاقة QR من الاستوديو.", "Scan with camera or import a QR card image from gallery.")) },
-            confirmButton = {
-                Button(onClick = {
-                    showQrSourceDialog = false
-                    val opts = ScanOptions().apply {
-                        setPrompt(SadaStrings.tr("امسح رمز QR لإضافة صديق أو مجموعة", "Scan QR to add friend or group"))
-                        setBeepEnabled(true)
-                        setOrientationLocked(false)
-                    }
-                    qrScanLauncher.launch(opts)
-                }) { Text(SadaStrings.tr("مسح بالكاميرا", "Camera")) }
-            },
-            dismissButton = {
-                OutlinedButton(onClick = {
-                    showQrSourceDialog = false
-                    qrImagePickerLauncher.launch("image/*")
-                }) { Text(SadaStrings.tr("استيراد من صورة", "From Image")) }
-            }
-        )
+        QrSourceDialog(onDismiss = { showQrSourceDialog = false }, onScanCamera = { showQrSourceDialog = false; val opts = ScanOptions().apply { setPrompt(SadaStrings.tr("امسح رمز QR لإضافة صديق أو مجموعة", "Scan QR to add friend or group")); setBeepEnabled(true); setOrientationLocked(false) }; qrScanLauncher.launch(opts) }, onImportImage = { showQrSourceDialog = false; qrImagePickerLauncher.launch("image/*") })
     }
-
     if (showMyQrDialog) {
-        val code = ChatRepository.getShareableContactCode()
-        val qrBmp = remember(code) { QrHelper.generateQrBitmap(code, 600) }
-        AlertDialog(
-            onDismissRequest = { showMyQrDialog = false },
-            title = { Text(SadaStrings.tr("بطاقة QR الخاصة بك", "Your QR Card")) },
-            text = {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                    Text(myId, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.height(10.dp))
-                    if (qrBmp != null) {
-                        Surface(color = Color.White, shape = RoundedCornerShape(16.dp), shadowElevation = 4.dp) {
-                            Image(bitmap = qrBmp.asImageBitmap(), contentDescription = "QR", modifier = Modifier.size(220.dp).padding(10.dp))
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Text(SadaStrings.tr("امسح هذا الرمز لإضافة هاتفك بمفتاحه الفريد", "Scan this QR code to add your device and public key"), style = MaterialTheme.typography.bodySmall)
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedButton(onClick = {
-                        val ok = QrHelper.shareQrImage(context, myId, code)
-                        if (!ok) android.widget.Toast.makeText(context, SadaStrings.tr("تعذّرت مشاركة صورة QR", "Failed to share QR image"), android.widget.Toast.LENGTH_SHORT).show()
-                    }) {
-                        Text(SadaStrings.tr("مشاركة البطاقة كصورة", "Share QR as Image"))
-                    }
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    val cm = context.getSystemService(ClipboardManager::class.java)
-                    cm?.setPrimaryClip(ClipData.newPlainText("DesertCommID", code))
-                    BleManager.setStatus(SadaStrings.tr("تم نسخ كودك الفريد", "Copied your Farlo ID"))
-                    showMyQrDialog = false
-                }) { Text(SadaStrings.tr("نسخ الكود", "Copy Code")) }
-            },
-            dismissButton = { TextButton(onClick = { showMyQrDialog = false }) { Text(SadaStrings.current().close) } }
-        )
+        MyQrDialog(context = context, myId = myId, onDismiss = { showMyQrDialog = false })
     }
 
 
@@ -1633,25 +1487,7 @@ fun ChatApp(
     }
 
     if (showBatteryPrompt) {
-        AlertDialog(
-            onDismissRequest = { showBatteryPrompt = false },
-            title = { Text(SadaStrings.tr("تفعيل وصول الرسائل بالخلفية", "Enable Background Delivery")) },
-            text = { Text(SadaStrings.tr("لكي تصلك الرسائل والإشعارات فوراً حتى عند إغلاق الشاشة أو التطبيق، اسمح لتطبيق فارلو بالعمل بدون قيود البطارية.", "To receive messages reliably when the screen is off, allow Farlo to run without battery restrictions.")) },
-            confirmButton = {
-                Button(onClick = {
-                    showBatteryPrompt = false
-                    runCatching {
-                        val intent = Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                            data = Uri.parse("package:${context.packageName}")
-                        }
-                        context.startActivity(intent)
-                    }
-                }) { Text(SadaStrings.tr("تفعيل الآن", "Enable Now")) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showBatteryPrompt = false }) { Text(SadaStrings.tr("لاحقاً", "Later")) }
-            }
-        )
+        BatteryOptimizationDialog(context = context, onDismiss = { showBatteryPrompt = false })
     }
 
     SadaCallOverlay(
