@@ -427,6 +427,7 @@ object OnlineBlindRelay {
     private val chunkTimestamps = mutableMapOf<String, Long>()
     private val seenNostrEventIds = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val pubkeyRateWindow = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Int>>()
+    @Volatile private var ntfyBackoffSec = 3L
     @Volatile private var globalRateWinMs = 0L
     @Volatile private var globalRateCnt = 0
     private fun allowNostrEvent(evId: String, evPub: String): Boolean {

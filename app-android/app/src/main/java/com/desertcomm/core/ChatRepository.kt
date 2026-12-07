@@ -51,7 +51,6 @@ data class ChatMessage(
 
 object ChatRepository {
     private val UUID_STRICT_REGEX = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
-    private const val MSG_CHANNEL_ID = "desertcomm_messages_high"
 
     private fun verifyAndPinSenderKeys(appContext: Context, sender: String, senderPubB64: String, sigB64: String?, canonical: ByteArray): Boolean =
         BleHandshakeHandler.verifyAndPinSenderKeys(appContext, sender, senderPubB64, sigB64, canonical)
@@ -848,7 +847,7 @@ object ChatRepository {
                                     }.getOrNull()
                                 } else null
                             }
-                            rawBody.startsWith("PQR2:") -> {
+                            rawBody.startsWith("PQR2:") && destTag != "*" -> {
                             runCatching {
                                 val pkt = Base64.decode(rawBody.removePrefix("PQR2:"), Base64.NO_WRAP)
                                 synchronized(pqActiveTags) {
@@ -865,7 +864,7 @@ object ChatRepository {
                                             matchedPqTag = matchedTag
                                             val st = NativeBridgeV3.pqExportSession(matchedTag)
                                             if (st != null && HardwareKeystore.savePqSessionState(appContext, matchedTag, st)) {
-                                                synchronized(seenBundleUids) { if (seenBundleUids.size >= 1500) seenBundleUids.clear(); seenBundleUids.add(bundleUid) }; String(combined, sep + 1, combined.size - sep - 1, Charsets.UTF_8)
+                                                synchronized(seenBundleUids) { if (seenBundleUids.size >= 1500) { val iter = seenBundleUids.iterator(); repeat(300) { if (iter.hasNext()) { iter.next(); iter.remove() } } }; seenBundleUids.add(bundleUid) }; String(combined, sep + 1, combined.size - sep - 1, Charsets.UTF_8)
                                             } else null
                                         }
                                     }

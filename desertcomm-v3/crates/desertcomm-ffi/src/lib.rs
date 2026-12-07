@@ -725,6 +725,7 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_pqRatchetEncrypt(
     let pid: String = match env.get_string(&peer_id) { Ok(s) => s.into(), Err(_) => return std::ptr::null_mut() };
     let Ok(pt) = env.convert_byte_array(&plaintext) else { return std::ptr::null_mut(); };
     let enc = PQ_SESSIONS.lock().ok().and_then(|mut m| m.get_mut(&pid)?.encrypt(&pt).ok());
+    if enc.is_some() { if let Ok(mut lru) = PQ_SESSION_LRU.lock() { if let Some(pos) = lru.iter().position(|x| x == &pid) { lru.remove(pos); } lru.push_back(pid.clone()); } }
     enc.and_then(|v| env.byte_array_from_slice(&v).ok()).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
 }
 
@@ -771,7 +772,6 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_dtnRemoveBundle(
     bundle_payload: JByteArray,
 ) {
     let Ok(bytes) = env.convert_byte_array(&bundle_payload) else { return; };
-    let _now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
     let mut guard = DTN_STORE.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(store) = guard.as_mut() {
         let _ = store.remove_exact_payload(&bytes);

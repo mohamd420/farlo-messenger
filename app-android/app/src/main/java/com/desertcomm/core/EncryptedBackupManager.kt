@@ -36,7 +36,7 @@ object EncryptedBackupManager {
             "wrapped_dtn_key", "wrapped_dtn_iv", "wrapped_static_priv", "wrapped_static_iv",
             "wrapped_static_pub", "static_pub_b64", "static_ed_pub_b64",
             "app_lock_pin_hash", "pin_fail_count", "pin_lock_until_ms",
-            "pin_lock_until_elapsed", "pin_lock_boot_count", "pq_aad_migrated_v5111", "turn_server_cfg"
+            "pin_lock_until_elapsed", "pin_lock_boot_count", "pin_lock_state_enc", "pq_aad_migrated_v5111", "turn_server_cfg"
         )
 
         prefs.all.forEach { (k, v) ->

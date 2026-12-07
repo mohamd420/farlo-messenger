@@ -522,6 +522,8 @@ object HardwareKeystore {
             if (p != null && p.size == 3) {
                 return Triple(p[0].toIntOrNull() ?: 0, p[1].toLongOrNull() ?: 0L, p[2].toIntOrNull() ?: -1)
             }
+            val penaltyUntil = android.os.SystemClock.elapsedRealtime() + 30_000L
+            return Triple(5, penaltyUntil, currentBootCount(context))
         }
         val legTries = prefs.getInt("pin_fail_count", 0)
         val legUntil = prefs.getLong("pin_lock_until_elapsed", 0L)
