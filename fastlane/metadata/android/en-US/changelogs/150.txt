@@ -1,0 +1,5 @@
+Farlo v6.0.1 — Fast Community Hotfix:
+- Fixed selection top bar actions (Delete, Reply, Copy, Forward) blocked by the floating reaction popup.
+- Fixed background voice call microphone muting on Android 11+ by promoting Foreground Service to microphone type during active calls.
+- Fixed Wi-Fi Direct restart after disabling Tor mode.
+- Fixed restoring saved app language from encrypted backups.

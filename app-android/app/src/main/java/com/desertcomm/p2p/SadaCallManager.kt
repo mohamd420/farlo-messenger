@@ -306,6 +306,7 @@ object SadaCallManager {
         remoteDescSet = false
         pendingRemoteIce.clear()
         _state.value = CallUiState(CallPhase.OUTGOING, cid, peerId, peerName)
+        com.desertcomm.service.DesertCommFgService.updateCallMicMode(appCtx, true)
         startRingTone(isIncoming = false)
         mainHandler.postDelayed({ if (_state.value.phase == CallPhase.OUTGOING && _state.value.callId == cid) cleanupCall(appCtx) }, 40_000L)
 
@@ -429,6 +430,7 @@ object SadaCallManager {
         stopRingTone()
         cancelCallNotification(appCtx)
         _state.value = st.copy(phase = CallPhase.ACTIVE, durationSec = 0)
+        com.desertcomm.service.DesertCommFgService.updateCallMicMode(appCtx, true)
 
         callExecutor.execute {
             runCatching {
@@ -520,6 +522,7 @@ object SadaCallManager {
             localAudioTrack = null
             updateProximitySensor(appContext, false)
             setAudioModeInCall(appContext, false)
+            com.desertcomm.service.DesertCommFgService.updateCallMicMode(appContext, false)
         }
     }
 

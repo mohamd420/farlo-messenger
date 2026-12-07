@@ -2581,7 +2581,7 @@ fun ChatApp(
                     val isSelectedRow = msg.uid in selectedUids
                     Column(modifier = Modifier.fillMaxWidth()) {
                     if (singleSel?.uid == msg.uid) {
-                        androidx.compose.ui.window.Popup(alignment = if (msg.isMe) Alignment.TopEnd else Alignment.TopStart, offset = androidx.compose.ui.unit.IntOffset(0, -148), onDismissRequest = { selectedUids = emptySet() }) {
+                        androidx.compose.ui.window.Popup(alignment = if (msg.isMe) Alignment.TopEnd else Alignment.TopStart, offset = androidx.compose.ui.unit.IntOffset(0, -148), properties = androidx.compose.ui.window.PopupProperties(focusable = false, dismissOnClickOutside = false, dismissOnBackPress = false)) {
                             Surface(
                                 shape = RoundedCornerShape(26.dp),
                                 color = MaterialTheme.colorScheme.surface,

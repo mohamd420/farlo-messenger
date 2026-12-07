@@ -30,6 +30,15 @@ import kotlinx.coroutines.flow.asStateFlow
 class DesertCommFgService : Service() {
     companion object {
         const val EXTRA_TACTICAL_MODE = "tactical_mode"
+        const val EXTRA_CALL_MIC = "call_mic_active"
+        @Volatile private var callMicActive: Boolean = false
+        fun updateCallMicMode(context: Context, active: Boolean) {
+            callMicActive = active
+            runCatching {
+                val i = Intent(context.applicationContext, DesertCommFgService::class.java).putExtra(EXTRA_CALL_MIC, active)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.applicationContext.startForegroundService(i) else context.applicationContext.startService(i)
+            }
+        }
         private const val CHANNEL_ID = "desertcomm_bg_silent_v2"
         private const val NOTIF_ID = 3101
 
@@ -76,7 +85,10 @@ class DesertCommFgService : Service() {
         createNotificationChannel()
         val notif = buildNotification(isTactical)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val fgType = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            if (intent?.hasExtra(EXTRA_CALL_MIC) == true) { callMicActive = intent.getBooleanExtra(EXTRA_CALL_MIC, false) }
+            val hasMicPerm = androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            var fgType = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            if (callMicActive && hasMicPerm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) { fgType = fgType or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE }
             runCatching { startForeground(NOTIF_ID, notif, fgType) }
                 .onFailure { runCatching { startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) }.onFailure { runCatching { startForeground(NOTIF_ID, notif) } } }
         } else {

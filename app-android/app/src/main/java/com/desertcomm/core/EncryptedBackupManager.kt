@@ -130,7 +130,7 @@ object EncryptedBackupManager {
         var restoredItems = 0
         val newlyImportedGroupIds = mutableSetOf<String>()
 
-        val allowedStrings = setOf("my_display_name", "app_lang_override")
+        val allowedStrings = setOf("my_display_name", "app_lang_override", "app_language_code")
         val allowedBooleans = setOf("ui_dark_mode", "notif_muted", "online_relay_enabled", "tor_proxy_enabled", "screen_security_enabled")
         val allowedSets = setOf("saved_peer_ids", "saved_groups", "peer_nicknames", "blocked_peers", "hidden_chats_v1")
         fun isAllowedStrKey(k: String): Boolean = allowedStrings.contains(k) || k.startsWith("pub_DC-") || k.startsWith("grp_key_GRP-")

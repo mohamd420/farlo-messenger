@@ -192,6 +192,8 @@ object WifiDirectManager {
     fun stop(context: Context) {
         runCatching { receiver?.let { context.unregisterReceiver(it) } }
         receiver = null
+        manager = null
+        channel = null
         closeSockets()
     }
 }
