@@ -86,28 +86,22 @@ object HardwareKeystore {
 
     fun getSavedPeerIds(context: Context): List<String> {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return (prefs.getStringSet("saved_peer_ids", emptySet()) ?: emptySet()).sorted()
+        return EncryptedMetadataStore.getStringSet(prefs, "saved_peer_ids").sorted()
     }
 
     fun savePeerId(context: Context, peerId: String): List<String> {
         val clean = peerId.trim().uppercase()
         if (!clean.startsWith("DC-")) return getSavedPeerIds(context)
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val updated = (prefs.getStringSet("saved_peer_ids", emptySet()) ?: emptySet()).toMutableSet()
+        val updated = EncryptedMetadataStore.getStringSet(prefs, "saved_peer_ids").toMutableSet()
         if (updated.add(clean)) {
-            prefs.edit().putStringSet("saved_peer_ids", updated).apply()
+            EncryptedMetadataStore.putStringSet(prefs, "saved_peer_ids", updated)
         }
         return updated.sorted()
     }
 
-    fun getAllNicknames(context: Context): Map<String, String> {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val raw = prefs.getStringSet("peer_nicknames", emptySet()) ?: emptySet()
-        return raw.mapNotNull { entry ->
-            val idx = entry.indexOf('=')
-            if (idx > 0) entry.substring(0, idx) to entry.substring(idx + 1) else null
-        }.toMap()
-    }
+    fun getAllNicknames(context: Context): Map<String, String> =
+        EncryptedMetadataStore.getStringMap(context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE), "peer_nicknames")
 
     fun setPeerNickname(context: Context, peerId: String, nickname: String): Map<String, String> {
         val cleanId = peerId.trim().uppercase()
@@ -119,8 +113,7 @@ object HardwareKeystore {
         } else {
             map[cleanId] = cleanName
         }
-        val encoded = map.entries.map { "${it.key}=${it.value}" }.toSet()
-        prefs.edit().putStringSet("peer_nicknames", encoded).apply()
+        EncryptedMetadataStore.putStringMap(prefs, "peer_nicknames", map)
         return map
     }
 
@@ -302,7 +295,7 @@ object HardwareKeystore {
 
     fun getBlockedPeers(context: Context): Set<String> {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return prefs.getStringSet("blocked_peers", emptySet()) ?: emptySet()
+        return EncryptedMetadataStore.getStringSet(prefs, "blocked_peers")
     }
 
     fun setPeerBlocked(context: Context, peerId: String, blocked: Boolean): Set<String> {
@@ -310,16 +303,16 @@ object HardwareKeystore {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val updated = getBlockedPeers(context).toMutableSet()
         if (blocked) updated.add(clean) else updated.remove(clean)
-        prefs.edit().putStringSet("blocked_peers", updated).apply()
+        EncryptedMetadataStore.putStringSet(prefs, "blocked_peers", updated)
         return updated
     }
 
     fun removeSavedPeer(context: Context, peerId: String): List<String> {
         val clean = peerId.trim().uppercase()
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val updated = (prefs.getStringSet("saved_peer_ids", emptySet()) ?: emptySet()).toMutableSet()
+        val updated = EncryptedMetadataStore.getStringSet(prefs, "saved_peer_ids").toMutableSet()
         updated.remove(clean)
-        prefs.edit().putStringSet("saved_peer_ids", updated).apply()
+        EncryptedMetadataStore.putStringSet(prefs, "saved_peer_ids", updated)
         return updated.sorted()
     }
 
@@ -345,17 +338,17 @@ object HardwareKeystore {
     }
 
     fun getMyBio(context: Context): String =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString("my_profile_bio", "") ?: ""
+        EncryptedMetadataStore.getString(context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE), "my_profile_bio", "")
 
     fun setMyBio(context: Context, bio: String) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putString("my_profile_bio", bio.trim().take(120)).apply()
+        EncryptedMetadataStore.putString(context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE), "my_profile_bio", bio.trim().take(120))
     }
 
     fun getMyAvatarB64(context: Context): String =
-        context.getSharedPreferences("farlo_avatars", Context.MODE_PRIVATE).getString("SELF_AVATAR", "") ?: ""
+        EncryptedMetadataStore.getString(context.getSharedPreferences("farlo_avatars", Context.MODE_PRIVATE), "SELF_AVATAR", "")
 
     fun setMyAvatarB64(context: Context, b64: String) {
-        context.getSharedPreferences("farlo_avatars", Context.MODE_PRIVATE).edit().putString("SELF_AVATAR", b64.take(32_000)).apply()
+        EncryptedMetadataStore.putString(context.getSharedPreferences("farlo_avatars", Context.MODE_PRIVATE), "SELF_AVATAR", b64.take(32_000))
     }
 
     fun setPeerBio(context: Context, peerId: String, bio: String) {
@@ -394,25 +387,16 @@ object HardwareKeystore {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putBoolean("notif_muted", muted).apply()
     }
 
-    fun getAllGroups(context: Context): Map<String, String> {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val raw = prefs.getStringSet("saved_groups", emptySet()) ?: emptySet()
-        return raw.mapNotNull { entry ->
-            val idx = entry.indexOf('=')
-            if (idx > 0) entry.substring(0, idx) to entry.substring(idx + 1) else null
-        }.toMap()
-    }
+    fun getAllGroups(context: Context): Map<String, String> =
+        EncryptedMetadataStore.getStringMap(context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE), "saved_groups")
 
     fun saveGroup(context: Context, groupId: String, groupName: String, groupKey32: ByteArray): Map<String, String> {
         val cleanId = groupId.trim().uppercase()
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val map = getAllGroups(context).toMutableMap()
         map[cleanId] = groupName.trim().ifEmpty { cleanId }
-        val encoded = map.entries.map { "${it.key}=${it.value}" }.toSet()
-        prefs.edit()
-            .putStringSet("saved_groups", encoded)
-            .putString("grp_key_$cleanId", encryptKeystoreAad(groupKey32, "grp_key|$cleanId") ?: return map)
-            .apply()
+        EncryptedMetadataStore.putStringMap(prefs, "saved_groups", map)
+        prefs.edit().putString("grp_key_$cleanId", encryptKeystoreAad(groupKey32, "grp_key|$cleanId") ?: return map).apply()
         return map
     }
 
@@ -460,8 +444,8 @@ object HardwareKeystore {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val map = getAllGroups(context).toMutableMap()
         map.remove(cleanId)
-        val encoded = map.entries.map { "${it.key}=${it.value}" }.toSet()
-        val ed = prefs.edit().putStringSet("saved_groups", encoded).remove("grp_key_$cleanId").remove("grp_epoch_$cleanId")
+        EncryptedMetadataStore.putStringMap(prefs, "saved_groups", map)
+        val ed = prefs.edit().remove("grp_key_$cleanId").remove("grp_epoch_$cleanId")
         prefs.all.keys.filter { it.startsWith("grp_chain_${cleanId}_") }.forEach { ed.remove(it) }
         ed.apply()
         return map

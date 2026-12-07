@@ -6,6 +6,7 @@ import com.desertcomm.core.MediaActionsHelper
 import com.desertcomm.p2p.NostrCrypto
 import com.desertcomm.p2p.OnlineBlindRelay
 import com.desertcomm.p2p.WispLanMesh
+import com.desertcomm.security.EncryptedMetadataStore
 import com.desertcomm.security.HardwareKeystore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -137,5 +138,13 @@ class FarloCoreUnitTest {
         assertEquals(0, WispLanMesh.fragmentEnvelope("DTN|" + "X".repeat(35_000)).size)
         assertEquals(null, WispLanMesh.ingestPacket("WCHK|bad|0|2|abc"))
         assertEquals(null, WispLanMesh.ingestPacket("WCHK|12345678|99|2|abc"))
+    }
+
+    @Test
+    fun encryptedMetadataStore_setAndMapSerialization_handlesSpecialChars() {
+        val setIn = setOf("DC-AAA111", "DC-BBB222")
+        assertEquals(setIn, EncryptedMetadataStore.deserializeSet(EncryptedMetadataStore.serializeSet(setIn)))
+        val mapIn = mapOf("DC-AAA111" to "أحمد = صديق", "GRP-123" to "مجموعة العمل")
+        assertEquals(mapIn, EncryptedMetadataStore.deserializeMap(EncryptedMetadataStore.serializeMap(mapIn)))
     }
 }
