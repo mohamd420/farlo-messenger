@@ -270,7 +270,7 @@ impl PqRatchetSession {
                     }
                 }
                 let mut ck = self.recv_ck.ok_or("recv chain missing")?;
-                let (next_ck, mut mk) = kdf_ck(&ck);
+                let (next_ck, mk) = kdf_ck(&ck);
                 ck.zeroize();
                 self.recv_ck = Some(next_ck);
                 self.skipped.insert((hkr, self.nr), mk); self.skipped_order.push_back((hkr, self.nr));

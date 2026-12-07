@@ -16,7 +16,9 @@ object WispLanMesh {
     private const val PORT = 49155
     private const val MULTICAST_GROUP = "239.255.77.77"
 
-    private val ioExecutor = java.util.concurrent.ThreadPoolExecutor(1, 4, 30L, java.util.concurrent.TimeUnit.SECONDS, java.util.concurrent.ArrayBlockingQueue(32), java.util.concurrent.ThreadPoolExecutor.DiscardPolicy())
+    private val rxExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val txExecutor = java.util.concurrent.ThreadPoolExecutor(1, 4, 30L, java.util.concurrent.TimeUnit.SECONDS, java.util.concurrent.ArrayBlockingQueue(32), java.util.concurrent.ThreadPoolExecutor.DiscardPolicy())
+
     private var multicastLock: WifiManager.MulticastLock? = null
     private var rxSocket: MulticastSocket? = null
     @Volatile private var running = false
@@ -35,7 +37,7 @@ object WispLanMesh {
             }
         }
 
-        ioExecutor.execute {
+        rxExecutor.execute {
             try {
                 val sock = MulticastSocket(null).apply {
                     reuseAddress = true
@@ -80,7 +82,7 @@ object WispLanMesh {
     }
 
     fun broadcastDtnEnvelope(dtnEnvelope: String) {
-        ioExecutor.execute {
+        txExecutor.execute {
             val bytes = dtnEnvelope.toByteArray(Charsets.UTF_8)
             if (bytes.size > 1400) return@execute
             try {

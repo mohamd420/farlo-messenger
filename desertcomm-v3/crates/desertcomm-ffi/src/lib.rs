@@ -37,10 +37,10 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_deriveCrv(
     hour_counter: jlong,
     total_channels: jint,
 ) -> jintArray {
-    let pass_str: String = match env.get_string(&passphrase) {
+    let pass_str = zeroize::Zeroizing::<String>::new(match env.get_string(&passphrase) {
         Ok(s) => s.into(),
         Err(e) => { throw(&mut env, &format!("passphrase error: {e}")); return std::ptr::null_mut(); }
-    };
+    });
     let mgrs_str: String = match env.get_string(&mgrs) {
         Ok(s) => s.into(),
         Err(e) => { throw(&mut env, &format!("mgrs error: {e}")); return std::ptr::null_mut(); }
@@ -78,14 +78,6 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_deriveCrv(
     }
 }
 
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_generateElligatorKeypair(
-    mut env: JNIEnv,
-    _this: JObject,
-) -> jobjectArray {
-    throw(&mut env, "Elligator2 FFI disabled pending constant-time implementation");
-    std::ptr::null_mut()
-}
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_sealRaptorQ(
@@ -779,7 +771,7 @@ pub extern "system" fn Java_com_desertcomm_core_NativeBridgeV3_dtnRemoveBundle(
     bundle_payload: JByteArray,
 ) {
     let Ok(bytes) = env.convert_byte_array(&bundle_payload) else { return; };
-    let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    let _now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
     let mut guard = DTN_STORE.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(store) = guard.as_mut() {
         let _ = store.remove_exact_payload(&bytes);
