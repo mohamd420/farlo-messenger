@@ -360,7 +360,7 @@ object ChatRepository {
         val clean = rawBio.trim().take(120)
         HardwareKeystore.setMyBio(context, clean)
         _myBio.value = clean
-        (v6CapablePeers + HardwareKeystore.getSavedPeerIds(context)).distinct().forEach { tid ->
+        ((v6CapablePeers + HardwareKeystore.getSavedPeerIds(context)) - HardwareKeystore.getBlockedPeers(context)).distinct().forEach { tid ->
             sendControlEnvelope(
                 context,
                 tid,
@@ -374,7 +374,7 @@ object ChatRepository {
         val clean = b64.trim().take(32_000)
         HardwareKeystore.setMyAvatarB64(context, clean)
         _myAvatarB64.value = clean
-        (v6CapablePeers + HardwareKeystore.getSavedPeerIds(context)).distinct().forEach { tid ->
+        ((v6CapablePeers + HardwareKeystore.getSavedPeerIds(context)) - HardwareKeystore.getBlockedPeers(context)).distinct().forEach { tid ->
             sendControlEnvelope(
                 context,
                 tid,

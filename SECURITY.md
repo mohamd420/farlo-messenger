@@ -23,3 +23,6 @@
 
 ## Reporting a Vulnerability
 Please report security issues privately via GitHub Security Advisories on `mohamd420/farlo-messenger` before public disclosure.
+
+## Call Relay (TURN) Privacy Notice
+When no custom TURN server is configured, WebRTC calls may fall back to the TLS-encrypted public relay 	urns:openrelay.metered.ca:443 for cross-network NAT traversal. Call audio remains end-to-end encrypted (DTLS-SRTP), while IP metadata is visible to the TURN relay. For sensitive or institutional deployments, configure a self-hosted coturn server using sada-server/docker-compose.yml.
