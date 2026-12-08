@@ -37,7 +37,7 @@ object MediaActionsHelper {
 
     fun openFileNatively(context: Context, file: File) {
         if (file.name.lowercase(Locale.US).endsWith(".apk")) {
-            Toast.makeText(context, com.desertcomm.ui.SadaStrings.tr("التثبيت المباشر لملفات APK معطّل لأسباب أمنية — احفظ الملف في التنزيلات أولاً", "Direct APK install is disabled for security — save to Downloads first"), Toast.LENGTH_LONG).show()
+            android.os.Handler(android.os.Looper.getMainLooper()).post { Toast.makeText(context, com.desertcomm.ui.SadaStrings.tr("التثبيت المباشر لملفات APK معطّل لأسباب أمنية — احفظ الملف في التنزيلات أولاً", "Direct APK install is disabled for security — save to Downloads first"), Toast.LENGTH_LONG).show() }
             return
         }
         runCatching {
@@ -90,7 +90,7 @@ object MediaActionsHelper {
                 if (!target.canonicalPath.startsWith(dir.canonicalPath + File.separator)) error("Invalid target filename")
                 file.copyTo(target, overwrite = true)
             }
-            Toast.makeText(context, com.desertcomm.ui.SadaStrings.tr("تم الحفظ في Downloads/Farlo/$safeName", "Saved to Downloads/Farlo/$safeName"), Toast.LENGTH_LONG).show()
+            android.os.Handler(android.os.Looper.getMainLooper()).post { Toast.makeText(context, com.desertcomm.ui.SadaStrings.tr("تم الحفظ في Downloads/Farlo/$safeName", "Saved to Downloads/Farlo/$safeName"), Toast.LENGTH_LONG).show() }
         }.onFailure { err ->
             Toast.makeText(context, com.desertcomm.ui.SadaStrings.tr("فشل الحفظ: ${err.message}", "Save failed: ${err.message}"), Toast.LENGTH_LONG).show()
         }

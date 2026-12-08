@@ -329,6 +329,7 @@ object ChatRepository {
     }
 
     private val v6CapablePeers = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val lastProfileSyncMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val syncedProfileToV6Peers =
         java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
@@ -336,7 +337,7 @@ object ChatRepository {
         val clean = peerId.trim().uppercase()
         if (!clean.startsWith("DC-")) return
         v6CapablePeers.add(clean)
-        if (syncedProfileToV6Peers.add(clean)) {
+        val nowSyncMs = System.currentTimeMillis(); val prevSyncMs = lastProfileSyncMs[clean] ?: 0L; if (nowSyncMs - prevSyncMs > 60_000L) { lastProfileSyncMs[clean] = nowSyncMs; syncedProfileToV6Peers.add(clean);
             ensureProfilesLoaded(context)
             val b = _myBio.value
             val av = _myAvatarB64.value
@@ -359,7 +360,7 @@ object ChatRepository {
         val clean = rawBio.trim().take(120)
         HardwareKeystore.setMyBio(context, clean)
         _myBio.value = clean
-        v6CapablePeers.toList().forEach { tid ->
+        (v6CapablePeers + HardwareKeystore.getSavedPeerIds(context)).distinct().forEach { tid ->
             sendControlEnvelope(
                 context,
                 tid,
@@ -373,7 +374,7 @@ object ChatRepository {
         val clean = b64.trim().take(32_000)
         HardwareKeystore.setMyAvatarB64(context, clean)
         _myAvatarB64.value = clean
-        v6CapablePeers.toList().forEach { tid ->
+        (v6CapablePeers + HardwareKeystore.getSavedPeerIds(context)).distinct().forEach { tid ->
             sendControlEnvelope(
                 context,
                 tid,

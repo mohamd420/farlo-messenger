@@ -39,7 +39,7 @@ object OnlineBlindRelay {
 
     private fun buildClient(useTor: Boolean, port: Int = 9050): OkHttpClient = OkHttpClient.Builder()
         .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
-        .pingInterval(45, TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false)
+        .pingInterval(25, TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false)
         .connectTimeout(if (useTor) 20 else 6, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.SECONDS)
         .apply {

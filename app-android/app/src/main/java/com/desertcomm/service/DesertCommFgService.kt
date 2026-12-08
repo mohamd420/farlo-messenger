@@ -154,7 +154,7 @@ class DesertCommFgService : Service() {
             )
             am.setAndAllowWhileIdle(
                 android.app.AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                android.os.SystemClock.elapsedRealtime() + 300_000L,
+                android.os.SystemClock.elapsedRealtime() + 60_000L,
                 pi
             )
         }

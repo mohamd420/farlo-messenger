@@ -68,7 +68,10 @@ object SadaCallManager {
     private val iceServers = listOf(
         PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
         PeerConnection.IceServer.builder("stun:stun.cloudflare.com:3478").createIceServer(),
-        PeerConnection.IceServer.builder("stun:standard.relay.metered.ca:80").createIceServer()
+        PeerConnection.IceServer.builder("stun:standard.relay.metered.ca:80").createIceServer(),
+        PeerConnection.IceServer.builder("turn:openrelay.metered.ca:80").setUsername("openrelayproject").setPassword("openrelayproject").createIceServer(),
+        PeerConnection.IceServer.builder("turn:openrelay.metered.ca:443?transport=tcp").setUsername("openrelayproject").setPassword("openrelayproject").createIceServer(),
+        PeerConnection.IceServer.builder("turns:openrelay.metered.ca:443").setUsername("openrelayproject").setPassword("openrelayproject").createIceServer()
     )
 
     private val _state = MutableStateFlow(CallUiState())
@@ -213,7 +216,7 @@ object SadaCallManager {
         }
         val activeIce = when {
             torOn -> listOfNotNull(customTurn)
-            relayOnly -> listOfNotNull(customTurn)
+            relayOnly -> if (customTurn != null) listOf(customTurn) else iceServers.filter { s -> s.urls.any { it.startsWith("turn") } }
             customTurn != null -> listOf(customTurn) + iceServers
             else -> iceServers
         }
