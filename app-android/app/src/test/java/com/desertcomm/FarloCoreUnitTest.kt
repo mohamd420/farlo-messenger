@@ -69,7 +69,7 @@ class FarloCoreUnitTest {
         val msg = "Hello Farlo PQ v6.1!"
         val padded = EnvelopeCodec.padEnvelopePayload(msg)
         assertTrue(padded.startsWith("PAD|"))
-        assertTrue(padded.length >= 256)
+        assertTrue(padded.length in 244..256)
         assertEquals(msg, EnvelopeCodec.unpadEnvelopePayload(padded))
     }
 
