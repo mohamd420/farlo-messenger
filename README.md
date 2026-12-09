@@ -4,8 +4,8 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--only-10b981.svg" alt="GPL-3.0"/></a>
-  <a href="https://github.com/mohamd420/farlo-messenger/releases/tag/v6.1.0"><img src="https://img.shields.io/badge/Release-v6.1.0-0ea5e9.svg" alt="v6.1.0"/></a>
-  <img src="https://img.shields.io/badge/Android-10%2B%20(API%2029%2B)-3ddc84.svg" alt="Android 10+"/>
+  <a href="https://github.com/mohamd420/farlo-messenger/releases/tag/v6.1.1"><img src="https://img.shields.io/badge/Release-v6.1.1-0ea5e9.svg" alt="v6.1.1"/></a>
+  <img src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026%2B)-3ddc84.svg" alt="Android 8.0+ (BLE L2CAP on 10+)"/>
   <img src="https://img.shields.io/badge/Core-Rust%20%2B%20Kotlin-f97316.svg" alt="Rust + Kotlin"/>
   <img src="https://img.shields.io/badge/Google%20Services-Zero%20GMS%2FFCM-ef4444.svg" alt="Zero GMS"/>
 </p>
@@ -22,20 +22,20 @@ When internet is available, Farlo routes encrypted envelopes across decentralize
 
 ## Key Capabilities
 
-- **Hybrid Post-Quantum E2EE (`PQR2:`):** `ML-KEM-768 + X25519` Double Ratchet implemented in Rust, with optional **Strict Post-Quantum Mode** to prevent downgrade.
+- **Hybrid Post-Quantum E2EE (`PQR2:`):** `ML-KEM-768 + X25519` initial hybrid PQ handshake + X25519 Double Ratchet implemented in Rust, with optional **Strict Post-Quantum Mode** (enforced on both send and receive) to prevent downgrade.
 - **Authenticated Group Messaging (`GRP2:`):** Ed25519-signed Group Sender-Key Ratchet with forward secrecy and epoch rotation.
 - **True Off-Grid Failover:** 168-byte signed **BLE L2CAP** encrypted channels, **Wi-Fi Direct**, **LAN Mesh**, and **Blind-Hop DTN** store-and-forward bundles that flush automatically when peers reconnect.
-- **Censorship Resistance:** Multi-relay **Nostr (`kind 1059`)** transport with optional fail-closed **Embedded Tor (Arti/Tor)** and no Orbot required.
+- **Censorship Resistance:** Multi-relay **Nostr (`kind 1059`)** transport with optional fail-closed **Embedded Tor (tor-android / C Tor)** and no Orbot required.
 - **Encrypted Voice Calls:** WebRTC audio with optional **Hide Call IP (TURN-Only)** mode and self-hostable `coturn` support.
 - **Zero Telemetry & 100% FOSS:** No GMS, no Firebase/FCM, no analytics, encrypted local backups (`SADA_BK2|`), and `FLAG_SECURE` screen protection enabled by default.
 
-## Download & Verify (`v6.1.0`)
+## Download & Verify (`v6.1.1`)
 
-- **GitHub Release:** [Download Farlo-v6.1.0.apk](https://github.com/mohamd420/farlo-messenger/releases/tag/v6.1.0)
+- **GitHub Release:** [Download Farlo-v6.1.1.apk](https://github.com/mohamd420/farlo-messenger/releases/tag/v6.1.1)
 - **Community & Updates:** [Telegram Channel (@Farlo_Messenger)](https://t.me/Farlo_Messenger)
-- **APK SHA-256 (`v6.1.0`, `versionCode 151`):**
+- **APK SHA-256 (`v6.1.1`, `versionCode 152`):**
   ```text
-  70C72B9651FC4436F6652CD11EF964266B514A2989C3BE8FDEB9615E3B7E4EBB
+  36FD85B3EE166E107720554DA6CDFB35E8048E0E21E1CE93C0C4F15C85D55991
   ```
 - **Native Rust Core SHA-256 (`arm64-v8a/libdesertcomm_v3.so`):**
   ```text

@@ -67,8 +67,8 @@ object BleManager {
     private var bleScanner: BluetoothLeScanner? = null
 
     private var serverSocket: BluetoothServerSocket? = null
-    private var activeSocket: BluetoothSocket? = null
-    private var dataOut: DataOutputStream? = null
+    @Volatile private var activeSocket: BluetoothSocket? = null
+    @Volatile private var dataOut: DataOutputStream? = null
 
     private var myLocalId: String = ""
     private var localPsm: Int = -1
@@ -91,8 +91,8 @@ object BleManager {
     val st = AdvertiseSettings.Builder().setAdvertiseMode(if (highPowerMode) AdvertiseSettings.ADVERTISE_MODE_BALANCED else AdvertiseSettings.ADVERTISE_MODE_LOW_POWER).setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH).setConnectable(true).build()
     val dt = AdvertiseData.Builder().setIncludeDeviceName(false).addServiceData(ParcelUuid(SERVICE_UUID), payload).build()
     val sr = AdvertiseData.Builder().setIncludeDeviceName(false).addServiceUuid(ParcelUuid(SERVICE_UUID)).build()
-    bleAdvertiser?.let { it.startAdvertising(st, dt, sr, advertiseCallback)
-    isAdvertising = true } }
+    runCatching { bleAdvertiser?.let { it.startAdvertising(st, dt, sr, advertiseCallback)
+    isAdvertising = true } } }
     mainHandler.postDelayed(this, 900_000L) } }
     private var isScanning = false
     @Volatile private var highPowerMode = true
@@ -202,10 +202,10 @@ object BleManager {
                 .setIncludeDeviceName(false)
                 .addServiceUuid(ParcelUuid(SERVICE_UUID))
                 .build()
-            bleAdvertiser?.let { it.startAdvertising(settings, data, scanResp, advertiseCallback)
+            runCatching { bleAdvertiser?.let { it.startAdvertising(settings, data, scanResp, advertiseCallback)
             isAdvertising = true
             mainHandler.removeCallbacks(beaconRotateRunnable)
-            mainHandler.postDelayed(beaconRotateRunnable, 900_000L) }
+            mainHandler.postDelayed(beaconRotateRunnable, 900_000L) } }
         }
 
         if (!isScanning) {
@@ -213,8 +213,8 @@ object BleManager {
             val scanSettings = ScanSettings.Builder()
                 .setScanMode(if (highPowerMode) ScanSettings.SCAN_MODE_BALANCED else ScanSettings.SCAN_MODE_LOW_POWER)
                 .build()
-            bleScanner?.let { it.startScan(listOf(filter), scanSettings, scanCallback)
-            isScanning = true }
+            runCatching { bleScanner?.let { it.startScan(listOf(filter), scanSettings, scanCallback)
+            isScanning = true } }
             if (activeSocket == null) _bleState.value = BleState.ADVERTISING_AND_SCANNING
         }
 

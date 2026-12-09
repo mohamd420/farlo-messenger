@@ -912,6 +912,7 @@ object ChatRepository {
                     val totalShards = ByteBuffer.wrap(shard, 0, 2).short.toInt() and 0xFFFF
                     val shardIdx = ByteBuffer.wrap(shard, 2, 2).short.toInt() and 0xFFFF
                     if (totalShards !in 1..512 || shardIdx !in 0 until totalShards || shard.size > 65_536) return@execute
+                    var readyBleText: String? = null
                     synchronized(pendingMessages) {
                         if (completedMsgIds.contains(msgId)) return@execute
                         if (!pendingMessages.containsKey(msgId) && pendingMessages.size >= 32) {
@@ -948,12 +949,13 @@ object ChatRepository {
                                 if (completedMsgIds.size > 200) completedMsgIds.remove(
                                     completedMsgIds.first()
                                 )
-                                handleIncoming(appContext, rawText)
+                                readyBleText = rawText
                             } else {
                                 BleManager.setStatus("تعذر فك تشفير الرسالة")
                             }
                         }
                     }
+                    readyBleText?.let { handleIncoming(appContext, it) }
                 }
             }
         }
@@ -1669,7 +1671,7 @@ object ChatRepository {
                                     body == "PQ_RESET" || body.startsWith("PQ_OFFER|") || body.startsWith(
                                         "PQ_ACCEPT|"
                                     )
-                                if (wasBox && pqActiveTags.contains(blindDestTag(sender)) && !isBoxAllowedCtrl) {
+                                if (wasBox && (pqActiveTags.contains(blindDestTag(sender)) || isStrictPqMode(appContext)) && !isBoxAllowedCtrl) {
                                     BleManager.setStatus(
                                         com.desertcomm.ui.SadaStrings.tr(
                                             "⚠️ تم رفض رسالة BOX منخفضة التشفير مع جلسة PQ نشطة",

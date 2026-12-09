@@ -15,8 +15,8 @@ android {
         applicationId = "com.desertcomm"
         minSdk = 26
         targetSdk = 37
-        versionCode = 151
-        versionName = "6.1.0"
+        versionCode = 152
+        versionName = "6.1.1"
 
         ndk { abiFilters += listOf("arm64-v8a") }
 

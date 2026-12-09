@@ -100,21 +100,17 @@ class DesertCommFgService : Service() {
                 this,
                 android.Manifest.permission.RECORD_AUDIO
             ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-            var fgType =
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            if (callMicActive && hasMicPerm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                fgType = fgType or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            val hasBlePerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || (
+                androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.BLUETOOTH_CONNECT) == android.content.pm.PackageManager.PERMISSION_GRANTED &&
+                androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.BLUETOOTH_SCAN) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            )
+            val baseType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING else ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            var fgType = baseType
+            if (hasBlePerm) fgType = fgType or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            if (callMicActive && hasMicPerm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) fgType = fgType or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            runCatching { startForeground(NOTIF_ID, notif, fgType) }.onFailure {
+                runCatching { startForeground(NOTIF_ID, notif, baseType) }.onFailure { stopSelf(startId); return START_NOT_STICKY }
             }
-            runCatching { startForeground(NOTIF_ID, notif, fgType) }
-                .onFailure {
-                    runCatching {
-                        startForeground(
-                            NOTIF_ID,
-                            notif,
-                            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-                        )
-                    }.onFailure { runCatching { startForeground(NOTIF_ID, notif) } }
-                }
         } else {
             startForeground(NOTIF_ID, notif)
         }
@@ -133,30 +129,19 @@ class DesertCommFgService : Service() {
         }
         registerNetworkWatcher()
         OnlineBlindRelay.ensureConnected()
-        scheduleDozeWakeAlarm()
+        cancelLegacyDozeWakeAlarm()
 
         handler.removeCallbacks(tickRunnable)
         handler.post(tickRunnable)
         return START_STICKY
     }
 
-    private fun scheduleDozeWakeAlarm() {
+    private fun cancelLegacyDozeWakeAlarm() {
         runCatching {
-            val am = getSystemService(Context.ALARM_SERVICE) as? android.app.AlarmManager ?: return
-            val i = Intent(this, DesertCommFgService::class.java).apply {
-                action = "com.desertcomm.DOZE_WAKE"
-            }
-            val pi = PendingIntent.getService(
-                this,
-                3109,
-                i,
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            )
-            am.setAndAllowWhileIdle(
-                android.app.AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                android.os.SystemClock.elapsedRealtime() + 60_000L,
-                pi
-            )
+            val am = getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val i = Intent(this, DesertCommFgService::class.java).apply { action = "com.desertcomm.DOZE_WAKE" }
+            val pi = PendingIntent.getService(this, 3109, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_NO_CREATE)
+            if (pi != null) { am.cancel(pi); pi.cancel() }
         }
     }
 
@@ -183,24 +168,6 @@ class DesertCommFgService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // إعادة تشغيل الخدمة تلقائياً إذا تم مسح التطبيق من القائمة الأخيرة
-        val restartIntent = Intent(applicationContext, DesertCommFgService::class.java).apply {
-            putExtra(EXTRA_TACTICAL_MODE, _tacticalMode.value)
-        }
-        val pi =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) PendingIntent.getForegroundService(
-                applicationContext,
-                3110,
-                restartIntent,
-                PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
-            ) else PendingIntent.getService(
-                applicationContext,
-                3110,
-                restartIntent,
-                PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
-            )
-        val am = getSystemService(Context.ALARM_SERVICE) as? AlarmManager
-        am?.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + 2_000L, pi)
         super.onTaskRemoved(rootIntent)
     }
 
@@ -257,6 +224,10 @@ class DesertCommFgService : Service() {
             .setContentIntent(openPi)
             .setOngoing(false).setPriority(Notification.PRIORITY_MIN).setShowWhen(false)
             .build()
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopSelf(startId)
     }
 
     override fun onDestroy() {
