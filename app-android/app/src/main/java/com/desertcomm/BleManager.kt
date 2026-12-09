@@ -89,8 +89,9 @@ object BleManager {
     isAdvertising = false
     val payload = "${currentBeaconId()}|$localPsm".toByteArray(Charsets.UTF_8)
     val st = AdvertiseSettings.Builder().setAdvertiseMode(if (highPowerMode) AdvertiseSettings.ADVERTISE_MODE_BALANCED else AdvertiseSettings.ADVERTISE_MODE_LOW_POWER).setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH).setConnectable(true).build()
-    val dt = AdvertiseData.Builder().setIncludeDeviceName(false).addServiceUuid(ParcelUuid(SERVICE_UUID)).addServiceData(ParcelUuid(SERVICE_UUID), payload).build()
-    bleAdvertiser?.let { it.startAdvertising(st, dt, advertiseCallback)
+    val dt = AdvertiseData.Builder().setIncludeDeviceName(false).addServiceData(ParcelUuid(SERVICE_UUID), payload).build()
+    val sr = AdvertiseData.Builder().setIncludeDeviceName(false).addServiceUuid(ParcelUuid(SERVICE_UUID)).build()
+    bleAdvertiser?.let { it.startAdvertising(st, dt, sr, advertiseCallback)
     isAdvertising = true } }
     mainHandler.postDelayed(this, 900_000L) } }
     private var isScanning = false
@@ -126,7 +127,7 @@ object BleManager {
     }
 
     fun startDiscoveryAndServer(context: Context, myId: String) {
-        val adapter = bluetoothAdapter
+        val mgr = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager; val adapter = mgr?.adapter ?: bluetoothAdapter; bluetoothAdapter = adapter
         if (adapter == null || !adapter.isEnabled) {
             updateStatus(BleState.ERROR, "البلوتوث غير مفعّل على الجهاز")
             return
@@ -139,7 +140,7 @@ object BleManager {
         }
 
         myLocalId = myId
-        _peers.value = emptyList()
+        if (!isScanning) _peers.value = emptyList()
 
         if (serverSocket == null) {
             try {
@@ -195,19 +196,20 @@ object BleManager {
                 .build()
             val data = AdvertiseData.Builder()
                 .setIncludeDeviceName(false)
-                .addServiceUuid(ParcelUuid(SERVICE_UUID))
                 .addServiceData(ParcelUuid(SERVICE_UUID), payload)
                 .build()
-            bleAdvertiser?.let { it.startAdvertising(settings, data, advertiseCallback)
+            val scanResp = AdvertiseData.Builder()
+                .setIncludeDeviceName(false)
+                .addServiceUuid(ParcelUuid(SERVICE_UUID))
+                .build()
+            bleAdvertiser?.let { it.startAdvertising(settings, data, scanResp, advertiseCallback)
             isAdvertising = true
             mainHandler.removeCallbacks(beaconRotateRunnable)
             mainHandler.postDelayed(beaconRotateRunnable, 900_000L) }
         }
 
         if (!isScanning) {
-            val filter = ScanFilter.Builder()
-                .setServiceUuid(ParcelUuid(SERVICE_UUID))
-                .build()
+            val filter = ScanFilter.Builder().setServiceData(ParcelUuid(SERVICE_UUID), byteArrayOf(), byteArrayOf()).build()
             val scanSettings = ScanSettings.Builder()
                 .setScanMode(if (highPowerMode) ScanSettings.SCAN_MODE_BALANCED else ScanSettings.SCAN_MODE_LOW_POWER)
                 .build()
@@ -222,7 +224,7 @@ object BleManager {
         private fun resumeScanning(delayMs: Long = 500L) {
         mainHandler.postDelayed({
             if (!isScanning && bluetoothAdapter?.isEnabled == true && activeSocket == null) {
-                val filter = ScanFilter.Builder().setServiceUuid(ParcelUuid(SERVICE_UUID)).build()
+                val filter = ScanFilter.Builder().setServiceData(ParcelUuid(SERVICE_UUID), byteArrayOf(), byteArrayOf()).build()
                 val scanSettings = ScanSettings.Builder().setScanMode(if (highPowerMode) ScanSettings.SCAN_MODE_BALANCED else ScanSettings.SCAN_MODE_LOW_POWER).build()
                 runCatching {
                     bleScanner?.startScan(listOf(filter), scanSettings, scanCallback)
@@ -318,7 +320,7 @@ object BleManager {
                 closeActiveSocket()
                 mainHandler.postDelayed({
                     if (!isScanning && bluetoothAdapter?.isEnabled == true) {
-                        val filter = ScanFilter.Builder().setServiceUuid(ParcelUuid(SERVICE_UUID)).build()
+                        val filter = ScanFilter.Builder().setServiceData(ParcelUuid(SERVICE_UUID), byteArrayOf(), byteArrayOf()).build()
                         val scanSettings = ScanSettings.Builder().setScanMode(if (highPowerMode) ScanSettings.SCAN_MODE_BALANCED else ScanSettings.SCAN_MODE_LOW_POWER).build()
                         try {
                             bleScanner?.startScan(listOf(filter), scanSettings, scanCallback)
@@ -486,7 +488,7 @@ object BleManager {
         }
 
         override fun onStartFailure(errorCode: Int) {
-            updateStatus(BleState.ERROR, "فشل البث (كود $errorCode)")
+            Log.e(TAG, "Advertising failed: $errorCode"); updateStatus(BleState.ERROR, "فشل البث (كود $errorCode)")
         }
     }
 

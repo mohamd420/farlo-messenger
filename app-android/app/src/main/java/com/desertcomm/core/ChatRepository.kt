@@ -965,6 +965,7 @@ object ChatRepository {
         dtnScheduler.scheduleWithFixedDelay({
             runCatching {
                 if (_dtnQueuedCount.value <= 0) return@runCatching
+                if (BleManager.bleState.value == BleState.IDLE || BleManager.bleState.value == BleState.ERROR) { if (!HardwareKeystore.isTorProxyEnabled(appContext)) BleManager.startDiscoveryAndServer(appContext, _myId.value); return@runCatching }
                 if (BleManager.bleState.value != BleState.ADVERTISING_AND_SCANNING) return@runCatching
                 if (WifiDirectManager.isConnected.value) return@runCatching
 
