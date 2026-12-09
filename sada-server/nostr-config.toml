@@ -1,0 +1,10 @@
+[info]
+relay_url = "wss://nostr.YOUR-DOMAIN.com/"
+name = "Farlo Private Relay"
+
+[limits]
+messages_per_sec = 5
+max_event_bytes = 131072
+max_ws_message_bytes = 131072
+max_ws_frame_bytes = 131072
+subscription_count_limit = 20

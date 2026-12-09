@@ -56,6 +56,7 @@ object EncryptedMediaTransfer {
         .build()
 
     private fun clientFor(context: Context): OkHttpClient = if (HardwareKeystore.isTorProxyEnabled(context)) {
+        if (com.desertcomm.p2p.EmbeddedTorManager.status.value != org.torproject.jni.TorService.STATUS_ON) throw java.io.IOException("Embedded Tor not ready")
         com.desertcomm.p2p.EmbeddedTorManager.applyTorNoLeakSocks(
             torClient.newBuilder()
                 .followRedirects(false)

@@ -314,8 +314,8 @@ object OnlineBlindRelay {
                             }
                             if (!matchedTarget) return
                             if (seenNostrEventIds.containsKey(evId)) return
-                if (!com.desertcomm.core.NativeBridgeV3.verifyNostrEventK256(evId, evPub, evCreated, 1059, evTags, content, evSig)) return
                 if (!allowNostrEvent(evId, evPub)) return
+                if (!com.desertcomm.core.NativeBridgeV3.verifyNostrEventK256(evId, evPub, evCreated, 1059, evTags, content, evSig)) return
                             lastEventSeenSec = System.currentTimeMillis() / 1000L; deliverPayload(content)
                         } else if (arr.length() >= 3 && kindTag == "OK") {
                             val evId = arr.optString(1)

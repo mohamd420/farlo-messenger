@@ -9,11 +9,11 @@ services:
     environment:
       - NTFY_BASE_URL=https://relay.YOUR-DOMAIN.com
       - NTFY_AUTH_FILE=/var/cache/ntfy/user.db
-      - NTFY_AUTH_DEFAULT_ACCESS=read-write # Topics carry 64-bit random tags & E2EE payloads
+      - NTFY_AUTH_DEFAULT_ACCESS=read-write # Compatible with v6.1.x Android client; rate-limited behind Caddy
       - NTFY_CACHE_DURATION=48h
-      - NTFY_ATTACHMENT_FILE_SIZE_LIMIT=25M
+      - NTFY_ATTACHMENT_FILE_SIZE_LIMIT=10M
       - NTFY_ATTACHMENT_EXPIRY_DURATION=48h
-      - NTFY_VISITOR_REQUEST_LIMIT_BURST=60
+      - NTFY_VISITOR_REQUEST_LIMIT_BURST=30
       - NTFY_BEHIND_PROXY=true
     ports: ["127.0.0.1:8080:80"]
     volumes: ["./ntfy-cache:/var/cache/ntfy"]
@@ -24,7 +24,7 @@ services:
     tmpfs: ["/tmp"]
     security_opt: ["no-new-privileges:true"]
     ports: ["127.0.0.1:7777:8080"]
-    volumes: ["./nostr-data:/usr/src/app/db"]
+    volumes: ["./nostr-data:/usr/src/app/db", "./nostr-config.toml:/usr/src/app/config.toml:ro"]
   sada-turn:
     image: coturn/coturn:4.6.2
     restart: unless-stopped
@@ -58,3 +58,11 @@ services:
       - "--no-cli"
       - "--cert=/etc/coturn/certs/fullchain.pem"
       - "--pkey=/etc/coturn/certs/privkey.pem"
+  caddy:
+    image: caddy:2.8-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    volumes:
+      - "./Caddyfile:/etc/caddy/Caddyfile:ro"
+      - "./caddy-data:/data"
+      - "./caddy-config:/config"

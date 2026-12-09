@@ -1,0 +1,7 @@
+relay.YOUR-DOMAIN.com {
+    reverse_proxy sada-ntfy:80
+}
+
+nostr.YOUR-DOMAIN.com {
+    reverse_proxy sada-nostr:8080
+}
