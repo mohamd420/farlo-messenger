@@ -59,7 +59,7 @@ object BleManager {
     val SERVICE_UUID: UUID = UUID.fromString("0000ffff-0000-1000-8000-00805f9b34fb")
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val ioExecutor = Executors.newFixedThreadPool(3)
+    private val ioExecutor = Executors.newFixedThreadPool(6)
     private val writeExecutor = Executors.newSingleThreadExecutor()
 
     private var bluetoothAdapter: BluetoothAdapter? = null
@@ -179,7 +179,7 @@ object BleManager {
                         }
                     } catch (e: Exception) {
                         Log.d(TAG, "L2CAP server stopped: ${e.message}")
-                    }
+                    } finally { if (serverSocket === srv) { runCatching { srv.close() }; serverSocket = null; localPsm = -1 } }
                 }
             } catch (e: Exception) {
                 updateStatus(BleState.ERROR, "فشل فتح قناة L2CAP: ${e.message}")
@@ -256,18 +256,21 @@ object BleManager {
         ioExecutor.execute {
             try {
                 Thread.sleep(250L)
-                if (currentBeaconId() > peer.id) { Thread.sleep(1_200L) }
+                if (currentBeaconId() > peer.id) { Thread.sleep(3_000L) }
                 if (activeSocket?.isConnected == true) { isConnecting.set(false); return@execute }
                 closeActiveSocket()
-                val sock = device.createInsecureL2capChannel(peer.psm)
-                val connectDone = AtomicBoolean(false)
-                mainHandler.postDelayed({
-                    if (!connectDone.get()) { runCatching { sock.close() } }
-                }, 10_000L)
-                sock.connect()
-                connectDone.set(true)
+                var sock: BluetoothSocket? = null
+                var lastErr: Exception? = null
+                for (attempt in 1..2) {
+                    if (activeSocket?.isConnected == true) { isConnecting.set(false); return@execute }
+                    val candidate = (bluetoothAdapter?.getRemoteDevice(device.address) ?: device).createInsecureL2capChannel(peer.psm)
+                    val connectDone = AtomicBoolean(false)
+                    mainHandler.postDelayed({ if (!connectDone.get()) { runCatching { candidate.close() } } }, 8_000L)
+                    try { candidate.connect(); connectDone.set(true); sock = candidate; break } catch (ce: Exception) { connectDone.set(true); runCatching { candidate.close() }; lastErr = ce; if (attempt < 2) Thread.sleep(450L) }
+                }
+                val connectedSock = sock ?: throw (lastErr ?: IllegalStateException("L2CAP connect failed"))
                 isConnecting.set(false)
-                attachSocket(sock, serverMode = false)
+                attachSocket(connectedSock, serverMode = false)
             } catch (e: Exception) {
                 isConnecting.set(false)
                 Log.e(TAG, "L2CAP connect failed: ${e.message}", e)
@@ -409,11 +412,14 @@ object BleManager {
                 .build()
             val data = AdvertiseData.Builder()
                 .setIncludeDeviceName(false)
-                .addServiceUuid(ParcelUuid(SERVICE_UUID))
                 .addServiceData(ParcelUuid(SERVICE_UUID), payload)
                 .build()
+            val scanResp = AdvertiseData.Builder()
+                .setIncludeDeviceName(false)
+                .addServiceUuid(ParcelUuid(SERVICE_UUID))
+                .build()
             runCatching {
-                bleAdvertiser?.startAdvertising(settings, data, advertiseCallback)
+                bleAdvertiser?.startAdvertising(settings, data, scanResp, advertiseCallback)
                 isAdvertising = true
                 mainHandler.removeCallbacks(beaconRotateRunnable)
                 mainHandler.postDelayed(beaconRotateRunnable, 900_000L)
@@ -491,7 +497,7 @@ object BleManager {
         }
 
         override fun onStartFailure(errorCode: Int) {
-            Log.e(TAG, "Advertising failed: $errorCode"); updateStatus(BleState.ERROR, "فشل البث (كود $errorCode)")
+            isAdvertising = false; Log.e(TAG, "Advertising failed: $errorCode"); updateStatus(BleState.ERROR, "فشل البث (كود $errorCode)")
         }
     }
 

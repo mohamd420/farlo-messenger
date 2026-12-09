@@ -966,6 +966,7 @@ object ChatRepository {
             runCatching {
                 if (_dtnQueuedCount.value <= 0) return@runCatching
                 if (BleManager.bleState.value == BleState.IDLE || BleManager.bleState.value == BleState.ERROR) { if (!HardwareKeystore.isTorProxyEnabled(appContext)) BleManager.startDiscoveryAndServer(appContext, _myId.value); return@runCatching }
+                if (BleManager.bleState.value == BleState.CONNECTED_SECURE) { val activeKey = bleTxKey; if (activeKey != null && lastVerifiedBlePeerId?.let { vid -> _savedPeers.value.any { it.equals(vid, ignoreCase = true) } } == true) { flushDtnOverBle(appContext, activeKey) }; return@runCatching }
                 if (BleManager.bleState.value != BleState.ADVERTISING_AND_SCANNING) return@runCatching
                 if (WifiDirectManager.isConnected.value) return@runCatching
 
@@ -3095,6 +3096,8 @@ object ChatRepository {
                         _dtnQueuedCount.value = all.size
                         // محاولة اتصال BLE فورية بالهدف أو أقرب وسيط بدون انتظار 15 ثانية
                         if (HardwareKeystore.isTorProxyEnabled(appContext)) return
+                        val activeBleKey = bleTxKey
+                        if (BleManager.bleState.value == BleState.CONNECTED_SECURE && activeBleKey != null && lastVerifiedBlePeerId?.let { vid -> _savedPeers.value.any { it.equals(vid, ignoreCase = true) } } == true) { flushDtnOverBle(appContext, activeBleKey); updateMessageBadgeIfPending(chatId, msgUid, "\u2713"); return }
                         val peersNow = BleManager.peers.value
                         if (peersNow.isEmpty()) BleManager.startDiscoveryAndServer(
                             appContext,
@@ -3124,6 +3127,7 @@ object ChatRepository {
                                     ByteBuffer.allocate(4 + pkt.size).putInt(mid).put(pkt).array()
                                 }
                                 BleManager.sendPackets(framed)
+                                updateMessageBadgeIfPending(chatId, msgUid, "\u2713")
                             }
                     }
                     if (onlineReady) {
