@@ -255,6 +255,9 @@ object BleManager {
 
         ioExecutor.execute {
             try {
+                Thread.sleep(250L)
+                if (currentBeaconId() > peer.id) { Thread.sleep(1_200L) }
+                if (activeSocket?.isConnected == true) { isConnecting.set(false); return@execute }
                 closeActiveSocket()
                 val sock = device.createInsecureL2capChannel(peer.psm)
                 val connectDone = AtomicBoolean(false)
@@ -270,7 +273,7 @@ object BleManager {
                 Log.e(TAG, "L2CAP connect failed: ${e.message}", e)
                 // حذف العنوان القديم ليجلب المسح العنوان والمنفذ المحدثين
                 _peers.value = _peers.value.filterNot { it.device.address == device.address }
-                updateStatus(BleState.ADVERTISING_AND_SCANNING, "إعادة مزامنة القناة مع ${peer.id}...")
+                updateStatus(BleState.ADVERTISING_AND_SCANNING, "L2CAP: ${e.message?.take(32) ?: peer.id}")
                 resumeScanning(600L)
             }
         }
