@@ -39,7 +39,7 @@ object OnlineBlindRelay {
 
     private fun buildClient(useTor: Boolean, port: Int = 9050): OkHttpClient = OkHttpClient.Builder()
         .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
-        .pingInterval(45, TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false)
+        .pingInterval(25, TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false)
         .connectTimeout(if (useTor) 20 else 6, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.SECONDS)
         .apply {
@@ -385,7 +385,8 @@ object OnlineBlindRelay {
         if (torRequired && torReadyPort <= 0) return
         if (!enabled || !networkAvailable || subscribedTopics.isEmpty()) return
         runCatching { ntfyWs?.cancel() }
-        val wsBase = baseUrl.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://")
+        if (!baseUrl.startsWith("https://", ignoreCase = true)) return
+        val wsBase = baseUrl.replaceFirst("https://", "wss://", ignoreCase = true)
         val topicsPath = subscribedTopics.joinToString(",")
         val url = "$wsBase/$topicsPath/ws?since=12h"
         val req = Request.Builder().url(url).build()
@@ -427,11 +428,13 @@ object OnlineBlindRelay {
     private val chunkTimestamps = mutableMapOf<String, Long>()
     private val seenNostrEventIds = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val pubkeyRateWindow = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Int>>()
+    @Volatile private var ntfyBackoffSec = 3L
     @Volatile private var globalRateWinMs = 0L
     @Volatile private var globalRateCnt = 0
     private fun allowNostrEvent(evId: String, evPub: String): Boolean {
         val now = System.currentTimeMillis()
-        if (seenNostrEventIds.size >= 4096) { seenNostrEventIds.entries.removeIf { now - it.value > 600_000L }; if (seenNostrEventIds.size >= 4096) seenNostrEventIds.keys.take(512).forEach { seenNostrEventIds.remove(it) } }
+        if (seenNostrEventIds.size >= 4096) { seenNostrEventIds.entries.removeIf { now - it.value > 600_000L }
+        if (seenNostrEventIds.size >= 4096) seenNostrEventIds.keys.take(512).forEach { seenNostrEventIds.remove(it) } }
         if (seenNostrEventIds.putIfAbsent(evId, now) != null) return false
         synchronized(pubkeyRateWindow) {
             if (now - globalRateWinMs > 10_000L) { globalRateWinMs = now; globalRateCnt = 0 }
@@ -453,7 +456,9 @@ object OnlineBlindRelay {
                 val prev = recentEnvelopeMs[msgUid]
                 if (prev == null || now - prev > 15_000L) {
                     recentEnvelopeMs[msgUid] = now
-                    if (recentEnvelopeMs.size > 1500) { val cut = now - 30_000L; recentEnvelopeMs.entries.removeIf { it.value < cut }; if (recentEnvelopeMs.size > 1500) recentEnvelopeMs.keys.take(300).forEach { recentEnvelopeMs.remove(it) } }
+                    if (recentEnvelopeMs.size > 1500) { val cut = now - 30_000L
+                    recentEnvelopeMs.entries.removeIf { it.value < cut }
+                    if (recentEnvelopeMs.size > 1500) recentEnvelopeMs.keys.take(300).forEach { recentEnvelopeMs.remove(it) } }
                     onEnvelopeReceived?.invoke(msg)
                 }
             }

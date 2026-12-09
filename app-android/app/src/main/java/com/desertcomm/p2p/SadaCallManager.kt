@@ -68,7 +68,8 @@ object SadaCallManager {
     private val iceServers = listOf(
         PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
         PeerConnection.IceServer.builder("stun:stun.cloudflare.com:3478").createIceServer(),
-        PeerConnection.IceServer.builder("stun:standard.relay.metered.ca:80").createIceServer()
+        PeerConnection.IceServer.builder("stun:standard.relay.metered.ca:80").createIceServer(),
+        PeerConnection.IceServer.builder("turns:openrelay.metered.ca:443").setUsername("openrelayproject").setPassword("openrelayproject").createIceServer()
     )
 
     private val _state = MutableStateFlow(CallUiState())
@@ -111,6 +112,8 @@ object SadaCallManager {
         }
     }
 
+    private var connectWatchdog: Runnable? = null
+    private fun cancelConnectWatchdog() { connectWatchdog?.let { mainHandler.removeCallbacks(it) }; connectWatchdog = null }
     private val timerRunnable = object : Runnable {
         override fun run() {
             if (_state.value.phase == CallPhase.ACTIVE) {
@@ -211,7 +214,7 @@ object SadaCallManager {
         }
         val activeIce = when {
             torOn -> listOfNotNull(customTurn)
-            relayOnly -> listOfNotNull(customTurn)
+            relayOnly -> if (customTurn != null) listOf(customTurn) else iceServers.filter { s -> s.urls.any { it.startsWith("turn") } }
             customTurn != null -> listOf(customTurn) + iceServers
             else -> iceServers
         }
@@ -225,9 +228,11 @@ object SadaCallManager {
             override fun onIceConnectionChange(s: PeerConnection.IceConnectionState?) {
                 mainHandler.post { if (_state.value.phase != CallPhase.IDLE) _state.value = _state.value.copy(statusText = "ICE: ${s?.name}") }
                 if (s == PeerConnection.IceConnectionState.CONNECTED || s == PeerConnection.IceConnectionState.COMPLETED) {
+                    cancelConnectWatchdog()
                     mainHandler.post {
-                        stopRingTone()
-                        cancelCallNotification(appContext)
+                        cancelConnectWatchdog()
+        stopRingTone()
+        cancelCallNotification(appContext)
                         if (_state.value.phase != CallPhase.IDLE) {
                             _state.value = _state.value.copy(phase = CallPhase.ACTIVE)
                             mainHandler.removeCallbacks(timerRunnable)
@@ -430,6 +435,19 @@ object SadaCallManager {
         stopRingTone()
         cancelCallNotification(appCtx)
         _state.value = st.copy(phase = CallPhase.ACTIVE, durationSec = 0)
+        cancelConnectWatchdog()
+        run {
+            val wd = Runnable {
+                val cur = _state.value
+                val ice = peerConnection?.iceConnectionState()
+                if (cur.phase == CallPhase.ACTIVE && cur.callId == cid && ice != PeerConnection.IceConnectionState.CONNECTED && ice != PeerConnection.IceConnectionState.COMPLETED) {
+                    Toast.makeText(appCtx, com.desertcomm.ui.SadaStrings.tr("تعذر ربط صوت المكالمة — أعد المحاولة", "Could not connect call audio — try again"), Toast.LENGTH_LONG).show()
+                    endCall(appCtx, sendMode)
+                }
+            }
+            connectWatchdog = wd
+            mainHandler.postDelayed(wd, 18_000L)
+        }
         com.desertcomm.service.DesertCommFgService.updateCallMicMode(appCtx, true)
 
         callExecutor.execute {
@@ -504,6 +522,7 @@ object SadaCallManager {
     }
 
     private fun cleanupCall(appContext: Context) {
+        cancelConnectWatchdog()
         stopRingTone()
         cancelCallNotification(appContext)
         mainHandler.removeCallbacks(timerRunnable)

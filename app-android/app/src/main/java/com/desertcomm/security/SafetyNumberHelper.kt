@@ -57,10 +57,26 @@ object SafetyNumberHelper {
         return big.chunked(5).joinToString("  ") to (peerPubB64 != null)
     }
 
-    fun isPeerVerified(context: Context, peerId: String): Boolean {
+    private fun getVerifiedFpMap(context: Context): MutableMap<String, String> {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val map = EncryptedMetadataStore.getStringMap(prefs, "verified_fp_map").toMutableMap()
+        val ed = prefs.edit()
+        var migrated = false
+        prefs.all.forEach { (k, v) ->
+            if (k.startsWith("verified_fp_") && v is String && v.isNotBlank()) {
+                map[k.removePrefix("verified_fp_").uppercase()] = v
+                ed.remove(k)
+                migrated = true
+            }
+        }
+        if (prefs.contains(KEY_VERIFIED)) { ed.remove(KEY_VERIFIED); migrated = true }
+        if (migrated) { EncryptedMetadataStore.putStringMap(prefs, "verified_fp_map", map); ed.apply() }
+        return map
+    }
+
+    fun isPeerVerified(context: Context, peerId: String): Boolean {
         val key = peerId.trim().uppercase()
-        val storedFp = prefs.getString("verified_fp_$key", null) ?: return false
+        val storedFp = getVerifiedFpMap(context)[key] ?: return false
         val myId = com.desertcomm.core.ChatRepository.myId.value
         val (curFp, _) = currentRawFingerprint(context, myId, key)
         return storedFp == curFp
@@ -68,27 +84,23 @@ object SafetyNumberHelper {
 
     fun setPeerVerified(context: Context, peerId: String, verified: Boolean) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val set = (prefs.getStringSet(KEY_VERIFIED, emptySet()) ?: emptySet()).toMutableSet()
         val key = peerId.trim().uppercase()
-        val ed = prefs.edit()
+        val map = getVerifiedFpMap(context)
         if (verified) {
-            set.add(key)
             val myId = com.desertcomm.core.ChatRepository.myId.value
             val (curFp, _) = currentRawFingerprint(context, myId, key)
-            ed.putString("verified_fp_$key", curFp)
+            map[key] = curFp
         } else {
-            set.remove(key)
-            ed.remove("verified_fp_$key")
+            map.remove(key)
         }
-        ed.putStringSet(KEY_VERIFIED, set).apply()
+        EncryptedMetadataStore.putStringMap(prefs, "verified_fp_map", map)
     }
 
     fun compute(context: Context, myId: String, peerId: String): SafetyNumberInfo {
         val cleanPeer = peerId.trim().uppercase()
         val (grouped, hasKey) = currentRawFingerprint(context, myId, cleanPeer)
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val storedFp = prefs.getString("verified_fp_$cleanPeer", null)
-        val verifiedNow = if (storedFp != null) storedFp == grouped else isPeerVerified(context, cleanPeer)
+        val storedFp = getVerifiedFpMap(context)[cleanPeer]
+        val verifiedNow = storedFp != null && storedFp == grouped
         return SafetyNumberInfo(
             formattedDigits = grouped,
             hasPeerPublicKey = hasKey,

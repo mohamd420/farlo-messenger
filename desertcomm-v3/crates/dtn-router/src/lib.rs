@@ -53,7 +53,12 @@ impl BlindDtnStore {
         }
     }
 
-    pub fn enqueue_blind_bundle(&mut self, mut opaque_payload: Vec<u8>, now_utc_ms: u64, ttl_ms: u64) -> Result<[u8; 32], DtnError> {
+    pub fn enqueue_blind_bundle(
+        &mut self,
+        mut opaque_payload: Vec<u8>,
+        now_utc_ms: u64,
+        ttl_ms: u64,
+    ) -> Result<[u8; 32], DtnError> {
         let id = *blake3::hash(&opaque_payload).as_bytes();
         if self.bundles.contains_key(&id) {
             return Ok(id);
@@ -77,7 +82,9 @@ impl BlindDtnStore {
         while self.current_bytes + blob.len() > self.max_bytes {
             if let Some(old_id) = self.order.pop_front() {
                 if let Some(removed) = self.bundles.remove(&old_id) {
-                    self.current_bytes = self.current_bytes.saturating_sub(removed.encrypted_blob.len());
+                    self.current_bytes = self
+                        .current_bytes
+                        .saturating_sub(removed.encrypted_blob.len());
                 }
             } else {
                 break;
@@ -86,19 +93,23 @@ impl BlindDtnStore {
 
         self.current_bytes += blob.len();
         self.order.push_back(id);
-        self.bundles.insert(id, DtnBundle {
+        self.bundles.insert(
             id,
-            created_utc_ms: now_utc_ms,
-            ttl_ms,
-            hop_count: 0,
-            encrypted_blob: blob,
-        });
+            DtnBundle {
+                id,
+                created_utc_ms: now_utc_ms,
+                ttl_ms,
+                hop_count: 0,
+                encrypted_blob: blob,
+            },
+        );
         Ok(id)
     }
 
     pub fn evict_expired(&mut self, now_utc_ms: u64) -> usize {
         let mut removed_count = 0;
-        let expired_ids: Vec<[u8; 32]> = self.bundles
+        let expired_ids: Vec<[u8; 32]> = self
+            .bundles
             .iter()
             .filter(|(_, b)| now_utc_ms.saturating_sub(b.created_utc_ms) >= b.ttl_ms)
             .map(|(id, _)| *id)
@@ -115,7 +126,9 @@ impl BlindDtnStore {
     }
 
     pub fn read_bundle_for_relay(&self, id: &[u8; 32]) -> Result<Option<Vec<u8>>, DtnError> {
-        let Some(b) = self.bundles.get(id) else { return Ok(None); };
+        let Some(b) = self.bundles.get(id) else {
+            return Ok(None);
+        };
         let cipher = XChaCha20Poly1305::new((&self.storage_key).into());
         let (nonce, ct) = b.encrypted_blob.split_at(24);
         let plain = cipher
@@ -134,7 +147,9 @@ impl BlindDtnStore {
     pub fn remove_exact_payload(&mut self, target: &[u8]) -> bool {
         let id = *blake3::hash(target).as_bytes();
         if let Some(removed) = self.bundles.remove(&id) {
-            self.current_bytes = self.current_bytes.saturating_sub(removed.encrypted_blob.len());
+            self.current_bytes = self
+                .current_bytes
+                .saturating_sub(removed.encrypted_blob.len());
             self.order.retain(|x| x != &id);
             return true;
         }
@@ -171,7 +186,11 @@ impl SenderKeyRatchet {
     pub const REKEY_INTERVAL_MS: u64 = 86_400_000;
 
     pub fn new(initial_key: [u8; 32], now_utc_ms: u64) -> Self {
-        Self { chain_key: initial_key, last_rekey_utc_ms: now_utc_ms, generation: 0 }
+        Self {
+            chain_key: initial_key,
+            last_rekey_utc_ms: now_utc_ms,
+            generation: 0,
+        }
     }
 
     pub fn next_message_key(&mut self, now_utc_ms: u64) -> Result<[u8; 32], DtnError> {
@@ -205,8 +224,13 @@ mod tests {
     #[test]
     fn test_blind_dtn_store_encrypt_evict() {
         let mut store = BlindDtnStore::new([0x11u8; 32], 1024);
-        let id = store.enqueue_blind_bundle(b"opaque-encrypted-cell".to_vec(), 1_000, 5_000).unwrap();
-        assert_eq!(store.read_bundle_for_relay(&id).unwrap().unwrap(), b"opaque-encrypted-cell");
+        let id = store
+            .enqueue_blind_bundle(b"opaque-encrypted-cell".to_vec(), 1_000, 5_000)
+            .unwrap();
+        assert_eq!(
+            store.read_bundle_for_relay(&id).unwrap().unwrap(),
+            b"opaque-encrypted-cell"
+        );
         assert_eq!(store.evict_expired(6_001), 1);
         assert_eq!(store.len(), 0);
     }
@@ -217,6 +241,8 @@ mod tests {
         let k0 = r.next_message_key(2_000).unwrap();
         let k1 = r.next_message_key(3_000).unwrap();
         assert_ne!(k0, k1);
-        assert!(r.next_message_key(1_000 + SenderKeyRatchet::REKEY_INTERVAL_MS).is_err());
+        assert!(r
+            .next_message_key(1_000 + SenderKeyRatchet::REKEY_INTERVAL_MS)
+            .is_err());
     }
 }

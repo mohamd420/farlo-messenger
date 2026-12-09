@@ -31,14 +31,22 @@ class DesertCommFgService : Service() {
     companion object {
         const val EXTRA_TACTICAL_MODE = "tactical_mode"
         const val EXTRA_CALL_MIC = "call_mic_active"
-        @Volatile private var callMicActive: Boolean = false
+        @Volatile
+        private var callMicActive: Boolean = false
         fun updateCallMicMode(context: Context, active: Boolean) {
             callMicActive = active
             runCatching {
-                val i = Intent(context.applicationContext, DesertCommFgService::class.java).putExtra(EXTRA_CALL_MIC, active)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.applicationContext.startForegroundService(i) else context.applicationContext.startService(i)
+                val i =
+                    Intent(context.applicationContext, DesertCommFgService::class.java).putExtra(
+                        EXTRA_CALL_MIC,
+                        active
+                    )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.applicationContext.startForegroundService(
+                    i
+                ) else context.applicationContext.startService(i)
             }
         }
+
         private const val CHANNEL_ID = "desertcomm_bg_silent_v2"
         private const val NOTIF_ID = 3101
 
@@ -85,12 +93,28 @@ class DesertCommFgService : Service() {
         createNotificationChannel()
         val notif = buildNotification(isTactical)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            if (intent?.hasExtra(EXTRA_CALL_MIC) == true) { callMicActive = intent.getBooleanExtra(EXTRA_CALL_MIC, false) }
-            val hasMicPerm = androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
-            var fgType = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            if (callMicActive && hasMicPerm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) { fgType = fgType or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE }
+            if (intent?.hasExtra(EXTRA_CALL_MIC) == true) {
+                callMicActive = intent.getBooleanExtra(EXTRA_CALL_MIC, false)
+            }
+            val hasMicPerm = androidx.core.content.ContextCompat.checkSelfPermission(
+                this,
+                android.Manifest.permission.RECORD_AUDIO
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            var fgType =
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            if (callMicActive && hasMicPerm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                fgType = fgType or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            }
             runCatching { startForeground(NOTIF_ID, notif, fgType) }
-                .onFailure { runCatching { startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) }.onFailure { runCatching { startForeground(NOTIF_ID, notif) } } }
+                .onFailure {
+                    runCatching {
+                        startForeground(
+                            NOTIF_ID,
+                            notif,
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                        )
+                    }.onFailure { runCatching { startForeground(NOTIF_ID, notif) } }
+                }
         } else {
             startForeground(NOTIF_ID, notif)
         }
@@ -119,9 +143,20 @@ class DesertCommFgService : Service() {
     private fun scheduleDozeWakeAlarm() {
         runCatching {
             val am = getSystemService(Context.ALARM_SERVICE) as? android.app.AlarmManager ?: return
-            val i = Intent(this, DesertCommFgService::class.java).apply { action = "com.desertcomm.DOZE_WAKE" }
-            val pi = PendingIntent.getService(this, 3109, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            am.setAndAllowWhileIdle(android.app.AlarmManager.ELAPSED_REALTIME_WAKEUP, android.os.SystemClock.elapsedRealtime() + 300_000L, pi)
+            val i = Intent(this, DesertCommFgService::class.java).apply {
+                action = "com.desertcomm.DOZE_WAKE"
+            }
+            val pi = PendingIntent.getService(
+                this,
+                3109,
+                i,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            am.setAndAllowWhileIdle(
+                android.app.AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                android.os.SystemClock.elapsedRealtime() + 60_000L,
+                pi
+            )
         }
     }
 
@@ -136,6 +171,7 @@ class DesertCommFgService : Service() {
                 val stillHasNet = cm.activeNetwork != null
                 if (!stillHasNet) OnlineBlindRelay.onNetworkLost()
             }
+
             override fun onAvailable(network: Network) {
                 handler.postDelayed({ OnlineBlindRelay.onNetworkAvailable() }, 1_000L)
             }
@@ -151,7 +187,18 @@ class DesertCommFgService : Service() {
         val restartIntent = Intent(applicationContext, DesertCommFgService::class.java).apply {
             putExtra(EXTRA_TACTICAL_MODE, _tacticalMode.value)
         }
-        val pi = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) PendingIntent.getForegroundService(applicationContext, 3110, restartIntent, PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE) else PendingIntent.getService(applicationContext, 3110, restartIntent, PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE)
+        val pi =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) PendingIntent.getForegroundService(
+                applicationContext,
+                3110,
+                restartIntent,
+                PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
+            ) else PendingIntent.getService(
+                applicationContext,
+                3110,
+                restartIntent,
+                PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
+            )
         val am = getSystemService(Context.ALARM_SERVICE) as? AlarmManager
         am?.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + 2_000L, pi)
         super.onTaskRemoved(rootIntent)
@@ -160,9 +207,10 @@ class DesertCommFgService : Service() {
     private fun acquireWakeLock() {
         if (wakeLock?.isHeld == true) return
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DesertComm::BackgroundRelayLock").apply {
-            acquire(24 * 60 * 60 * 1000L)
-        }
+        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DesertComm::BackgroundRelayLock")
+            .apply {
+                acquire(24 * 60 * 60 * 1000L)
+            }
     }
 
     private fun releaseWakeLock() {
@@ -173,7 +221,11 @@ class DesertCommFgService : Service() {
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = getSystemService(NotificationManager::class.java)
-            val ch = NotificationChannel(CHANNEL_ID, "Farlo Radio Core", NotificationManager.IMPORTANCE_MIN).apply {
+            val ch = NotificationChannel(
+                CHANNEL_ID,
+                "Farlo Radio Core",
+                NotificationManager.IMPORTANCE_MIN
+            ).apply {
                 setShowBadge(false)
             }
             nm.createNotificationChannel(ch)
@@ -185,8 +237,14 @@ class DesertCommFgService : Service() {
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
-        val openPi = PendingIntent.getActivity(this, 3102, openIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val modeLabel = if (isTactical) "الطور التكتيكي (WakeLock + CRV)" else "متصل بالخلفية لاستقبال الرسائل الفورية"
+        val openPi = PendingIntent.getActivity(
+            this,
+            3102,
+            openIntent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val modeLabel =
+            if (isTactical) "الطور التكتيكي (WakeLock + CRV)" else "متصل بالخلفية لاستقبال الرسائل الفورية"
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL_ID)
         } else {

@@ -36,14 +36,14 @@ object EncryptedBackupManager {
             "wrapped_dtn_key", "wrapped_dtn_iv", "wrapped_static_priv", "wrapped_static_iv",
             "wrapped_static_pub", "static_pub_b64", "static_ed_pub_b64",
             "app_lock_pin_hash", "pin_fail_count", "pin_lock_until_ms",
-            "pin_lock_until_elapsed", "pin_lock_boot_count", "pq_aad_migrated_v5111", "turn_server_cfg"
+            "pin_lock_until_elapsed", "pin_lock_boot_count", "pin_lock_state_enc", "pq_aad_migrated_v5111", "turn_server_cfg"
         )
 
         prefs.all.forEach { (k, v) ->
             if (k in skipKeys) return@forEach
             when (v) {
                 is String -> {
-                    if (k.startsWith("grp_chain_") || k.startsWith("pq_pending_")) return@forEach
+                    if (k.startsWith("grp_chain_") || k.startsWith("pq_pending_") || k.startsWith("enc_meta_")) return@forEach
                     if (k.startsWith("grp_key_")) {
                         val gid = k.removePrefix("grp_key_")
                         HardwareKeystore.getGroupKey(context, gid)?.let { rawGk ->
@@ -62,6 +62,20 @@ object EncryptedBackupManager {
                 }
             }
         }
+        val decPeers = HardwareKeystore.getSavedPeerIds(context)
+        if (decPeers.isNotEmpty()) { val a = JSONArray(); decPeers.forEach { a.put(it) }; setMap.put("saved_peer_ids", a) }
+        val decBlocked = HardwareKeystore.getBlockedPeers(context)
+        if (decBlocked.isNotEmpty()) { val a = JSONArray(); decBlocked.forEach { a.put(it) }; setMap.put("blocked_peers", a) }
+        val decNicks = HardwareKeystore.getAllNicknames(context)
+        if (decNicks.isNotEmpty()) { val a = JSONArray(); decNicks.forEach { (k, v) -> a.put("$k=$v") }; setMap.put("peer_nicknames", a) }
+        val decGroups = HardwareKeystore.getAllGroups(context)
+        if (decGroups.isNotEmpty()) { val a = JSONArray(); decGroups.forEach { (k, v) -> a.put("$k=$v") }; setMap.put("saved_groups", a) }
+        val decHidden = HardwareKeystore.getHiddenChats(context)
+        if (decHidden.isNotEmpty()) { val a = JSONArray(); decHidden.forEach { a.put(it) }; setMap.put("hidden_chats_v1", a) }
+        val decName = HardwareKeystore.getMyDisplayName(context)
+        if (decName.isNotEmpty()) strMap.put("my_display_name", decName)
+        val decBio = HardwareKeystore.getMyBio(context)
+        if (decBio.isNotEmpty()) strMap.put("my_profile_bio", decBio)
         bundle.put("strings", strMap)
         bundle.put("sets", setMap)
         bundle.put("booleans", boolMap)
@@ -130,7 +144,7 @@ object EncryptedBackupManager {
         var restoredItems = 0
         val newlyImportedGroupIds = mutableSetOf<String>()
 
-        val allowedStrings = setOf("my_display_name", "app_lang_override", "app_language_code")
+        val allowedStrings = setOf("my_display_name", "app_lang_override", "app_language_code", "my_profile_bio")
         val allowedBooleans = setOf("ui_dark_mode", "notif_muted", "online_relay_enabled", "tor_proxy_enabled", "screen_security_enabled")
         val allowedSets = setOf("saved_peer_ids", "saved_groups", "peer_nicknames", "blocked_peers", "hidden_chats_v1")
         fun isAllowedStrKey(k: String): Boolean = allowedStrings.contains(k) || k.startsWith("pub_DC-") || k.startsWith("grp_key_GRP-")
@@ -194,14 +208,46 @@ object EncryptedBackupManager {
                 }
             }
         }
+        val encPrefs = context.getSharedPreferences("desertcomm_secure_prefs", Context.MODE_PRIVATE)
+        bundle.optJSONObject("strings")?.optString("my_display_name", "")?.takeIf { it.isNotBlank() }?.let {
+            HardwareKeystore.setMyDisplayName(context, it)
+            editor.remove("my_display_name")
+        }
+        bundle.optJSONObject("strings")?.optString("my_profile_bio", "")?.takeIf { it.isNotBlank() }?.let {
+            HardwareKeystore.setMyBio(context, it)
+            editor.remove("my_profile_bio")
+        }
         bundle.optJSONObject("sets")?.let { obj ->
             obj.keys().forEach { k ->
                 if (allowedSets.contains(k)) {
                     val arr = obj.getJSONArray(k)
-                    val set = (context.getSharedPreferences("desertcomm_secure_prefs", Context.MODE_PRIVATE).getStringSet(k, emptySet()) ?: emptySet()).toMutableSet()
+                    val incoming = mutableSetOf<String>()
                     val cap = arr.length().coerceAtMost(500)
-                    for (i in 0 until cap) set.add(arr.getString(i).take(512))
-                    val finalSet = if (k == "saved_groups") set.filter { g -> val gid = g.substringBefore("=").trim().uppercase(); HardwareKeystore.getGroupKey(context, gid) != null }.toSet() else set; editor.putStringSet(k, finalSet)
+                    for (i in 0 until cap) incoming.add(arr.getString(i).take(512))
+                    when (k) {
+                        "saved_peer_ids" -> {
+                            val merged = HardwareKeystore.getSavedPeerIds(context).toMutableSet().apply { addAll(incoming.map { it.trim().uppercase() }.filter { it.startsWith("DC-") }) }
+                            com.desertcomm.security.EncryptedMetadataStore.putStringSet(encPrefs, "saved_peer_ids", merged)
+                        }
+                        "hidden_chats_v1" -> {
+                            val merged = HardwareKeystore.getHiddenChats(context).toMutableSet().apply { addAll(incoming.map { it.trim().uppercase() }) }
+                            com.desertcomm.security.EncryptedMetadataStore.putStringSet(encPrefs, "hidden_chats_v1", merged)
+                        }
+                        "blocked_peers" -> {
+                            val merged = HardwareKeystore.getBlockedPeers(context).toMutableSet().apply { addAll(incoming.map { it.trim().uppercase() }) }
+                            com.desertcomm.security.EncryptedMetadataStore.putStringSet(encPrefs, "blocked_peers", merged)
+                        }
+                        "peer_nicknames" -> {
+                            val merged = HardwareKeystore.getAllNicknames(context).toMutableMap()
+                            incoming.forEach { e -> val idx = e.indexOf('=') ; if (idx > 0) merged[e.substring(0, idx).trim().uppercase()] = e.substring(idx + 1).trim() }
+                            com.desertcomm.security.EncryptedMetadataStore.putStringMap(encPrefs, "peer_nicknames", merged)
+                        }
+                        "saved_groups" -> {
+                            val merged = HardwareKeystore.getAllGroups(context).toMutableMap()
+                            incoming.forEach { e -> val idx = e.indexOf('=') ; if (idx > 0) { val gid = e.substring(0, idx).trim().uppercase(); if (HardwareKeystore.getGroupKey(context, gid) != null) merged[gid] = e.substring(idx + 1).trim() } }
+                            com.desertcomm.security.EncryptedMetadataStore.putStringMap(encPrefs, "saved_groups", merged)
+                        }
+                    }
                     restoredItems++
                 }
             }
@@ -209,9 +255,11 @@ object EncryptedBackupManager {
         if (!editor.commit()) error("فشل حفظ إعدادات النسخة الاحتياطية")
 
         val hist = bundle.optString("chat_history_json", "")
-        if (hist.isNotEmpty()) {
-            HardwareKeystore.saveEncryptedHistory(context, hist)
-            restoredItems++
+        if (hist.startsWith("JSON_V5|{")) {
+            runCatching { JSONObject(hist.removePrefix("JSON_V5|")) }.onSuccess {
+                HardwareKeystore.saveEncryptedHistory(context, hist)
+                restoredItems++
+            }
         }
         restoredItems
     }

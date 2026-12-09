@@ -31,7 +31,10 @@ impl Slot0Guard {
     pub const MAX_FAILURES: u8 = 3;
 
     pub fn new() -> Self {
-        Self { consecutive_failures: 0, halted: false }
+        Self {
+            consecutive_failures: 0,
+            halted: false,
+        }
     }
 
     pub fn record_failure(&mut self) -> Option<ModemEvent> {
@@ -52,7 +55,9 @@ impl Slot0Guard {
 
 pub fn next_ble_adv_channel(seed: u64, tick_100ms: u64) -> u8 {
     const CHANNELS: [u8; 3] = [37, 38, 39];
-    let mixed = seed.wrapping_add(tick_100ms).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    let mixed = seed
+        .wrapping_add(tick_100ms)
+        .wrapping_mul(0x9E37_79B9_7F4A_7C15);
     CHANNELS[((mixed >> 32) % 3) as usize]
 }
 
@@ -68,8 +73,14 @@ pub mod kiss {
         out.push(0x00);
         for &b in payload {
             match b {
-                FEND => { out.push(FESC); out.push(TFEND); }
-                FESC => { out.push(FESC); out.push(TFESC); }
+                FEND => {
+                    out.push(FESC);
+                    out.push(TFEND);
+                }
+                FESC => {
+                    out.push(FESC);
+                    out.push(TFESC);
+                }
                 _ => out.push(b),
             }
         }
@@ -80,8 +91,12 @@ pub mod kiss {
     pub fn decode_frame(frame: &[u8]) -> Option<Vec<u8>> {
         let mut out = Vec::with_capacity(frame.len());
         let mut i = 0;
-        while i < frame.len() && frame[i] == FEND { i += 1; }
-        if i >= frame.len() { return None; }
+        while i < frame.len() && frame[i] == FEND {
+            i += 1;
+        }
+        if i >= frame.len() {
+            return None;
+        }
         i += 1;
         while i < frame.len() {
             let b = frame[i];
@@ -89,7 +104,9 @@ pub mod kiss {
                 return Some(out);
             } else if b == FESC {
                 i += 1;
-                if i >= frame.len() { return None; }
+                if i >= frame.len() {
+                    return None;
+                }
                 match frame[i] {
                     TFEND => out.push(FEND),
                     TFESC => out.push(FESC),
@@ -130,7 +147,10 @@ mod tests {
         let mut guard = Slot0Guard::new();
         assert_eq!(guard.record_failure(), None);
         assert_eq!(guard.record_failure(), None);
-        assert_eq!(guard.record_failure(), Some(ModemEvent::Slot0HaltedRecommendCrv));
+        assert_eq!(
+            guard.record_failure(),
+            Some(ModemEvent::Slot0HaltedRecommendCrv)
+        );
         assert!(guard.halted);
     }
 

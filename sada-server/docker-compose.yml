@@ -9,7 +9,7 @@ services:
     environment:
       - NTFY_BASE_URL=https://relay.YOUR-DOMAIN.com
       - NTFY_AUTH_FILE=/var/cache/ntfy/user.db
-      - NTFY_AUTH_DEFAULT_ACCESS=write-only
+      - NTFY_AUTH_DEFAULT_ACCESS=read-write # Topics carry 64-bit random tags & E2EE payloads
       - NTFY_CACHE_DURATION=48h
       - NTFY_ATTACHMENT_FILE_SIZE_LIMIT=25M
       - NTFY_ATTACHMENT_EXPIRY_DURATION=48h

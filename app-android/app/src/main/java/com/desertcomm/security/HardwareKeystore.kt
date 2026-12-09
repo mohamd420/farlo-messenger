@@ -58,7 +58,19 @@ object HardwareKeystore {
         if (encB64 != null && ivB64 != null) {
             return runCatching {
                 val iv = Base64.decode(ivB64, Base64.NO_WRAP); val enc = Base64.decode(encB64, Base64.NO_WRAP)
-                runCatching { val c = Cipher.getInstance("AES/GCM/NoPadding"); c.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, iv)); c.updateAAD("farlo_dtn_key_v6".toByteArray(Charsets.UTF_8)); c.doFinal(enc) }.getOrElse { val c2 = Cipher.getInstance("AES/GCM/NoPadding"); c2.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, iv)); val leg = c2.doFinal(enc); if (leg.size != 32) error("Invalid legacy DTN key"); val re = Cipher.getInstance("AES/GCM/NoPadding"); re.init(Cipher.ENCRYPT_MODE, hwKey); re.updateAAD("farlo_dtn_key_v6".toByteArray(Charsets.UTF_8)); val rw = re.doFinal(leg); prefs.edit().putString(KEY_WRAPPED_DTN, Base64.encodeToString(rw, Base64.NO_WRAP)).putString(KEY_WRAPPED_IV, Base64.encodeToString(re.iv, Base64.NO_WRAP)).commit(); leg }
+                runCatching { val c = Cipher.getInstance("AES/GCM/NoPadding")
+                c.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, iv))
+                c.updateAAD("farlo_dtn_key_v6".toByteArray(Charsets.UTF_8))
+                c.doFinal(enc) }.getOrElse { val c2 = Cipher.getInstance("AES/GCM/NoPadding")
+                c2.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, iv))
+                val leg = c2.doFinal(enc)
+                if (leg.size != 32) error("Invalid legacy DTN key")
+                val re = Cipher.getInstance("AES/GCM/NoPadding")
+                re.init(Cipher.ENCRYPT_MODE, hwKey)
+                re.updateAAD("farlo_dtn_key_v6".toByteArray(Charsets.UTF_8))
+                val rw = re.doFinal(leg)
+                prefs.edit().putString(KEY_WRAPPED_DTN, Base64.encodeToString(rw, Base64.NO_WRAP)).putString(KEY_WRAPPED_IV, Base64.encodeToString(re.iv, Base64.NO_WRAP)).commit()
+                leg }
             }.getOrElse { err ->
                 throw IllegalStateException("Keystore DTN key decrypt failed; refusing to overwrite existing key", err)
             }
@@ -86,28 +98,22 @@ object HardwareKeystore {
 
     fun getSavedPeerIds(context: Context): List<String> {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return (prefs.getStringSet("saved_peer_ids", emptySet()) ?: emptySet()).sorted()
+        return EncryptedMetadataStore.getStringSet(prefs, "saved_peer_ids").sorted()
     }
 
     fun savePeerId(context: Context, peerId: String): List<String> {
         val clean = peerId.trim().uppercase()
         if (!clean.startsWith("DC-")) return getSavedPeerIds(context)
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val updated = (prefs.getStringSet("saved_peer_ids", emptySet()) ?: emptySet()).toMutableSet()
+        val updated = EncryptedMetadataStore.getStringSet(prefs, "saved_peer_ids").toMutableSet()
         if (updated.add(clean)) {
-            prefs.edit().putStringSet("saved_peer_ids", updated).apply()
+            EncryptedMetadataStore.putStringSet(prefs, "saved_peer_ids", updated)
         }
         return updated.sorted()
     }
 
-    fun getAllNicknames(context: Context): Map<String, String> {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val raw = prefs.getStringSet("peer_nicknames", emptySet()) ?: emptySet()
-        return raw.mapNotNull { entry ->
-            val idx = entry.indexOf('=')
-            if (idx > 0) entry.substring(0, idx) to entry.substring(idx + 1) else null
-        }.toMap()
-    }
+    fun getAllNicknames(context: Context): Map<String, String> =
+        EncryptedMetadataStore.getStringMap(context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE), "peer_nicknames")
 
     fun setPeerNickname(context: Context, peerId: String, nickname: String): Map<String, String> {
         val cleanId = peerId.trim().uppercase()
@@ -119,8 +125,7 @@ object HardwareKeystore {
         } else {
             map[cleanId] = cleanName
         }
-        val encoded = map.entries.map { "${it.key}=${it.value}" }.toSet()
-        prefs.edit().putStringSet("peer_nicknames", encoded).apply()
+        EncryptedMetadataStore.putStringMap(prefs, "peer_nicknames", map)
         return map
     }
 
@@ -137,7 +142,9 @@ object HardwareKeystore {
         }
         runCatching {
             val baos = java.io.ByteArrayOutputStream()
-            java.io.DataOutputStream(baos).use { dos -> dos.writeInt(capped.size); for (b in capped) { dos.writeInt(b.size); dos.write(b) } }
+            java.io.DataOutputStream(baos).use { dos -> dos.writeInt(capped.size)
+            for (b in capped) { dos.writeInt(b.size)
+            dos.write(b) } }
             val enc = encryptKeystoreAad(baos.toByteArray(), "farlo_dtn_queue_v6") ?: return@runCatching
             tmp.writeText(enc, Charsets.UTF_8)
             if (!tmp.renameTo(file)) { tmp.copyTo(file, overwrite = true); tmp.delete() }
@@ -151,35 +158,43 @@ object HardwareKeystore {
     }
 
     fun getMyDisplayName(context: Context): String {
-        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString("my_display_name", "")?.trim() ?: ""
+        return EncryptedMetadataStore.getString(context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE), "my_display_name", "").trim()
     }
 
     fun setMyDisplayName(context: Context, name: String) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putString("my_display_name", name.trim().take(40)).apply()
+        EncryptedMetadataStore.putString(context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE), "my_display_name", name.trim().take(40))
     }
 
     fun getAllPeerProfileNames(context: Context): Map<String, String> {
-        val prefs = context.getSharedPreferences("farlo_profile_names", Context.MODE_PRIVATE)
-        val out = mutableMapOf<String, String>()
-        prefs.all.forEach { (k, v) -> if (v is String && v.isNotBlank()) out[k.uppercase()] = v }
-        return out
+        val mainPrefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val map = EncryptedMetadataStore.getStringMap(mainPrefs, "peer_profile_names_map").toMutableMap()
+        val legPrefs = context.getSharedPreferences("farlo_profile_names", Context.MODE_PRIVATE)
+        if (legPrefs.all.isNotEmpty()) {
+            legPrefs.all.forEach { (k, v) -> if (v is String && v.isNotBlank()) map[k.uppercase()] = v }
+            EncryptedMetadataStore.putStringMap(mainPrefs, "peer_profile_names_map", map)
+            legPrefs.edit().clear().apply()
+        }
+        return map
     }
 
     fun setPeerProfileName(context: Context, peerId: String, name: String) {
         val clean = name.trim().take(40)
         if (clean.isEmpty()) return
-        context.getSharedPreferences("farlo_profile_names", Context.MODE_PRIVATE).edit().putString(peerId.trim().uppercase(), clean).apply()
+        val mainPrefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val map = getAllPeerProfileNames(context).toMutableMap()
+        map[peerId.trim().uppercase()] = clean
+        EncryptedMetadataStore.putStringMap(mainPrefs, "peer_profile_names_map", map)
     }
 
     fun getHiddenChats(context: Context): Set<String> {
-        return (context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getStringSet("hidden_chats_v1", emptySet()) ?: emptySet()).map { it.uppercase() }.toSet()
+        return EncryptedMetadataStore.getStringSet(context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE), "hidden_chats_v1").map { it.uppercase() }.toSet()
     }
 
     fun hideChatFromList(context: Context, chatId: String): Set<String> {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val set = getHiddenChats(context).toMutableSet()
         set.add(chatId.trim().uppercase())
-        prefs.edit().putStringSet("hidden_chats_v1", set).apply()
+        EncryptedMetadataStore.putStringSet(prefs, "hidden_chats_v1", set)
         return set
     }
 
@@ -187,7 +202,7 @@ object HardwareKeystore {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val set = getHiddenChats(context).toMutableSet()
         if (set.remove(chatId.trim().uppercase())) {
-            prefs.edit().putStringSet("hidden_chats_v1", set).apply()
+            EncryptedMetadataStore.putStringSet(prefs, "hidden_chats_v1", set)
         }
         return set
     }
@@ -254,7 +269,14 @@ object HardwareKeystore {
         val ct = raw.copyOfRange(1 + ivLen, raw.size)
         val hwKey = getOrCreateHardwareKey()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        runCatching { cipher.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, iv)); cipher.updateAAD("farlo_chat_history_v6".toByteArray(Charsets.UTF_8)); String(cipher.doFinal(ct), Charsets.UTF_8) }.getOrElse { val c2 = Cipher.getInstance("AES/GCM/NoPadding"); c2.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, iv)); val leg = String(c2.doFinal(ct), Charsets.UTF_8); if (!leg.trimStart().startsWith("{") && !leg.trimStart().startsWith("[")) error("Invalid history JSON"); saveEncryptedHistory(context, leg); leg }
+        runCatching { cipher.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, iv))
+        cipher.updateAAD("farlo_chat_history_v6".toByteArray(Charsets.UTF_8))
+        String(cipher.doFinal(ct), Charsets.UTF_8) }.getOrElse { val c2 = Cipher.getInstance("AES/GCM/NoPadding")
+        c2.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, iv))
+        val leg = String(c2.doFinal(ct), Charsets.UTF_8)
+        if (!leg.trimStart().startsWith("{") && !leg.trimStart().startsWith("[") && !leg.startsWith("JSON_V5|")) error("Invalid history JSON")
+        saveEncryptedHistory(context, leg)
+        leg }
     }.getOrNull()
 
     fun getOrCreateStaticKeypair(context: Context, keygen: () -> Pair<ByteArray, ByteArray>): Pair<ByteArray, ByteArray> {
@@ -267,7 +289,19 @@ object HardwareKeystore {
         if (encPrivB64 != null && ivB64 != null && pubB64 != null) {
             return runCatching {
                 val iv = Base64.decode(ivB64, Base64.NO_WRAP); val enc = Base64.decode(encPrivB64, Base64.NO_WRAP)
-                val priv = runCatching { val c = Cipher.getInstance("AES/GCM/NoPadding"); c.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, iv)); c.updateAAD("farlo_static_priv_v6".toByteArray(Charsets.UTF_8)); c.doFinal(enc) }.getOrElse { val c2 = Cipher.getInstance("AES/GCM/NoPadding"); c2.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, iv)); val leg = c2.doFinal(enc); if (leg.size != 32) error("Invalid legacy static key"); val re = Cipher.getInstance("AES/GCM/NoPadding"); re.init(Cipher.ENCRYPT_MODE, hwKey); re.updateAAD("farlo_static_priv_v6".toByteArray(Charsets.UTF_8)); val rw = re.doFinal(leg); prefs.edit().putString("wrapped_static_priv", Base64.encodeToString(rw, Base64.NO_WRAP)).putString("wrapped_static_iv", Base64.encodeToString(re.iv, Base64.NO_WRAP)).commit(); leg }
+                val priv = runCatching { val c = Cipher.getInstance("AES/GCM/NoPadding")
+                c.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, iv))
+                c.updateAAD("farlo_static_priv_v6".toByteArray(Charsets.UTF_8))
+                c.doFinal(enc) }.getOrElse { val c2 = Cipher.getInstance("AES/GCM/NoPadding")
+                c2.init(Cipher.DECRYPT_MODE, hwKey, GCMParameterSpec(128, iv))
+                val leg = c2.doFinal(enc)
+                if (leg.size != 32) error("Invalid legacy static key")
+                val re = Cipher.getInstance("AES/GCM/NoPadding")
+                re.init(Cipher.ENCRYPT_MODE, hwKey)
+                re.updateAAD("farlo_static_priv_v6".toByteArray(Charsets.UTF_8))
+                val rw = re.doFinal(leg)
+                prefs.edit().putString("wrapped_static_priv", Base64.encodeToString(rw, Base64.NO_WRAP)).putString("wrapped_static_iv", Base64.encodeToString(re.iv, Base64.NO_WRAP)).commit()
+                leg }
                 val pub = Base64.decode(pubB64, Base64.NO_WRAP)
                 priv to pub
             }.getOrElse { err ->
@@ -288,10 +322,6 @@ object HardwareKeystore {
         return priv to pub
     }
 
-    fun deriveIdFromPubKey(pubKey: ByteArray): String {
-        val hash = MessageDigest.getInstance("SHA-256").digest(pubKey)
-        return "DC-" + hash.take(4).joinToString("") { "%02X".format(it) }
-    }
 
     @Synchronized
     fun getPeerPublicKey(context: Context, peerId: String): ByteArray? {
@@ -302,7 +332,7 @@ object HardwareKeystore {
 
     fun getBlockedPeers(context: Context): Set<String> {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return prefs.getStringSet("blocked_peers", emptySet()) ?: emptySet()
+        return EncryptedMetadataStore.getStringSet(prefs, "blocked_peers")
     }
 
     fun setPeerBlocked(context: Context, peerId: String, blocked: Boolean): Set<String> {
@@ -310,16 +340,16 @@ object HardwareKeystore {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val updated = getBlockedPeers(context).toMutableSet()
         if (blocked) updated.add(clean) else updated.remove(clean)
-        prefs.edit().putStringSet("blocked_peers", updated).apply()
+        EncryptedMetadataStore.putStringSet(prefs, "blocked_peers", updated)
         return updated
     }
 
     fun removeSavedPeer(context: Context, peerId: String): List<String> {
         val clean = peerId.trim().uppercase()
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val updated = (prefs.getStringSet("saved_peer_ids", emptySet()) ?: emptySet()).toMutableSet()
+        val updated = EncryptedMetadataStore.getStringSet(prefs, "saved_peer_ids").toMutableSet()
         updated.remove(clean)
-        prefs.edit().putStringSet("saved_peer_ids", updated).apply()
+        EncryptedMetadataStore.putStringSet(prefs, "saved_peer_ids", updated)
         return updated.sorted()
     }
 
@@ -345,43 +375,57 @@ object HardwareKeystore {
     }
 
     fun getMyBio(context: Context): String =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString("my_profile_bio", "") ?: ""
+        EncryptedMetadataStore.getString(context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE), "my_profile_bio", "")
 
     fun setMyBio(context: Context, bio: String) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putString("my_profile_bio", bio.trim().take(120)).apply()
+        EncryptedMetadataStore.putString(context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE), "my_profile_bio", bio.trim().take(120))
     }
 
     fun getMyAvatarB64(context: Context): String =
-        context.getSharedPreferences("farlo_avatars", Context.MODE_PRIVATE).getString("SELF_AVATAR", "") ?: ""
+        EncryptedMetadataStore.getString(context.getSharedPreferences("farlo_avatars", Context.MODE_PRIVATE), "SELF_AVATAR", "")
 
     fun setMyAvatarB64(context: Context, b64: String) {
-        context.getSharedPreferences("farlo_avatars", Context.MODE_PRIVATE).edit().putString("SELF_AVATAR", b64.take(32_000)).apply()
+        EncryptedMetadataStore.putString(context.getSharedPreferences("farlo_avatars", Context.MODE_PRIVATE), "SELF_AVATAR", b64.take(32_000))
     }
 
     fun setPeerBio(context: Context, peerId: String, bio: String) {
-        val norm = peerId.trim().uppercase()
-        context.getSharedPreferences("farlo_peer_bios", Context.MODE_PRIVATE).edit().putString(norm, bio.trim().take(120)).apply()
+        val mainPrefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val map = getAllPeerBios(context).toMutableMap()
+        map[peerId.trim().uppercase()] = bio.trim().take(120)
+        EncryptedMetadataStore.putStringMap(mainPrefs, "peer_bios_map", map)
     }
 
     fun getAllPeerBios(context: Context): Map<String, String> {
-        val all = context.getSharedPreferences("farlo_peer_bios", Context.MODE_PRIVATE).all
-        val res = mutableMapOf<String, String>()
-        all.forEach { (k, v) -> if (v is String && v.isNotBlank()) res[k.uppercase()] = v }
-        return res
+        val mainPrefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val map = EncryptedMetadataStore.getStringMap(mainPrefs, "peer_bios_map").toMutableMap()
+        val legPrefs = context.getSharedPreferences("farlo_peer_bios", Context.MODE_PRIVATE)
+        if (legPrefs.all.isNotEmpty()) {
+            legPrefs.all.forEach { (k, v) -> if (v is String && v.isNotBlank()) map[k.uppercase()] = v }
+            EncryptedMetadataStore.putStringMap(mainPrefs, "peer_bios_map", map)
+            legPrefs.edit().clear().apply()
+        }
+        return map
     }
 
     fun setPeerAvatarB64(context: Context, peerId: String, b64: String) {
         val norm = peerId.trim().uppercase()
         if (b64.length > 32_000) return
-        context.getSharedPreferences("farlo_avatars", Context.MODE_PRIVATE).edit().putString("PEER_$norm", b64).apply()
+        val avPrefs = context.getSharedPreferences("farlo_avatars", Context.MODE_PRIVATE)
+        EncryptedMetadataStore.putString(avPrefs, "PEER_$norm", b64)
     }
 
     fun getAllPeerAvatars(context: Context): Map<String, String> {
-        val all = context.getSharedPreferences("farlo_avatars", Context.MODE_PRIVATE).all
+        val avPrefs = context.getSharedPreferences("farlo_avatars", Context.MODE_PRIVATE)
         val res = mutableMapOf<String, String>()
-        all.forEach { (k, v) ->
-            if (k.startsWith("PEER_") && v is String && v.isNotBlank()) {
-                res[k.removePrefix("PEER_").uppercase()] = v
+        avPrefs.all.keys.toList().forEach { k ->
+            if (k.startsWith("enc_meta_PEER_")) {
+                val peerKey = k.removePrefix("enc_meta_PEER_")
+                val v = EncryptedMetadataStore.getString(avPrefs, "PEER_$peerKey", "")
+                if (v.isNotBlank()) res[peerKey.uppercase()] = v
+            } else if (k.startsWith("PEER_")) {
+                val peerKey = k.removePrefix("PEER_")
+                val v = EncryptedMetadataStore.getString(avPrefs, k, "")
+                if (v.isNotBlank()) res[peerKey.uppercase()] = v
             }
         }
         return res
@@ -394,32 +438,25 @@ object HardwareKeystore {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putBoolean("notif_muted", muted).apply()
     }
 
-    fun getAllGroups(context: Context): Map<String, String> {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val raw = prefs.getStringSet("saved_groups", emptySet()) ?: emptySet()
-        return raw.mapNotNull { entry ->
-            val idx = entry.indexOf('=')
-            if (idx > 0) entry.substring(0, idx) to entry.substring(idx + 1) else null
-        }.toMap()
-    }
+    fun getAllGroups(context: Context): Map<String, String> =
+        EncryptedMetadataStore.getStringMap(context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE), "saved_groups")
 
     fun saveGroup(context: Context, groupId: String, groupName: String, groupKey32: ByteArray): Map<String, String> {
         val cleanId = groupId.trim().uppercase()
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val map = getAllGroups(context).toMutableMap()
         map[cleanId] = groupName.trim().ifEmpty { cleanId }
-        val encoded = map.entries.map { "${it.key}=${it.value}" }.toSet()
-        prefs.edit()
-            .putStringSet("saved_groups", encoded)
-            .putString("grp_key_$cleanId", encryptKeystoreAad(groupKey32, "grp_key|$cleanId") ?: return map)
-            .apply()
+        EncryptedMetadataStore.putStringMap(prefs, "saved_groups", map)
+        prefs.edit().putString("grp_key_$cleanId", encryptKeystoreAad(groupKey32, "grp_key|$cleanId") ?: return map).apply()
         return map
     }
 
     fun getGroupKey(context: Context, groupId: String): ByteArray? {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val b64 = prefs.getString("grp_key_${groupId.trim().uppercase()}", null) ?: return null
-        val cleanId = groupId.trim().uppercase(); val raw = decryptKeystoreAad(b64, "grp_key|$cleanId")?.takeIf { it.size == 32 } ?: return null; return raw
+        val cleanId = groupId.trim().uppercase()
+        val raw = decryptKeystoreAad(b64, "grp_key|$cleanId")?.takeIf { it.size == 32 } ?: return null
+        return raw
     }
 
     fun getGroupEpoch(context: Context, groupId: String): Int {
@@ -460,8 +497,8 @@ object HardwareKeystore {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val map = getAllGroups(context).toMutableMap()
         map.remove(cleanId)
-        val encoded = map.entries.map { "${it.key}=${it.value}" }.toSet()
-        val ed = prefs.edit().putStringSet("saved_groups", encoded).remove("grp_key_$cleanId").remove("grp_epoch_$cleanId")
+        EncryptedMetadataStore.putStringMap(prefs, "saved_groups", map)
+        val ed = prefs.edit().remove("grp_key_$cleanId").remove("grp_epoch_$cleanId")
         prefs.all.keys.filter { it.startsWith("grp_chain_${cleanId}_") }.forEach { ed.remove(it) }
         ed.apply()
         return map
@@ -511,18 +548,40 @@ object HardwareKeystore {
     private fun currentBootCount(context: Context): Int =
         runCatching { android.provider.Settings.Global.getInt(context.contentResolver, android.provider.Settings.Global.BOOT_COUNT, 0) }.getOrDefault(0)
 
-    fun getPinLockoutRemainingMs(context: Context): Long {
+    private fun loadPinLockState(context: Context): Triple<Int, Long, Int> {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val untilElapsed = prefs.getLong("pin_lock_until_elapsed", 0L)
+        val enc = prefs.getString("pin_lock_state_enc", null)
+        if (enc != null) {
+            val plain = decryptKeystoreAad(enc, "farlo_pin_lock_v61")?.toString(Charsets.UTF_8)
+            val p = plain?.split("|")
+            if (p != null && p.size == 3) {
+                return Triple(p[0].toIntOrNull() ?: 0, p[1].toLongOrNull() ?: 0L, p[2].toIntOrNull() ?: -1)
+            }
+            val penaltyUntil = android.os.SystemClock.elapsedRealtime() + 30_000L
+            return Triple(5, penaltyUntil, currentBootCount(context))
+        }
+        val legTries = prefs.getInt("pin_fail_count", 0)
+        val legUntil = prefs.getLong("pin_lock_until_elapsed", 0L)
+        val legBoot = prefs.getInt("pin_lock_boot_count", -1)
+        if (legTries > 0 || legUntil > 0L) savePinLockState(context, legTries, legUntil, legBoot)
+        return Triple(legTries, legUntil, legBoot)
+    }
+
+    private fun savePinLockState(context: Context, tries: Int, untilElapsed: Long, bootCount: Int) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val enc = encryptKeystoreAad("$tries|$untilElapsed|$bootCount".toByteArray(Charsets.UTF_8), "farlo_pin_lock_v61") ?: return
+        prefs.edit().putString("pin_lock_state_enc", enc).remove("pin_fail_count").remove("pin_lock_until_elapsed").remove("pin_lock_boot_count").remove("pin_lock_until_ms").commit()
+    }
+
+    fun getPinLockoutRemainingMs(context: Context): Long {
+        val (tries, untilElapsed, savedBoot) = loadPinLockState(context)
         if (untilElapsed <= 0L) return 0L
-        val savedBoot = prefs.getInt("pin_lock_boot_count", -1)
         val curBoot = currentBootCount(context)
         val nowElapsed = android.os.SystemClock.elapsedRealtime()
         if (savedBoot != curBoot || nowElapsed < 0L) {
-            val tries = prefs.getInt("pin_fail_count", 0)
             if (tries >= 5) {
                 val penalty = ((1L shl ((tries - 5).coerceAtMost(9))) * 5_000L).coerceAtMost(1_800_000L)
-                prefs.edit().putLong("pin_lock_until_elapsed", nowElapsed + penalty).putInt("pin_lock_boot_count", curBoot).apply()
+                savePinLockState(context, tries, nowElapsed + penalty, curBoot)
                 return penalty
             }
             return 0L
@@ -531,22 +590,16 @@ object HardwareKeystore {
     }
 
     fun recordPinFailure(context: Context): Long {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val tries = prefs.getInt("pin_fail_count", 0) + 1
+        val prev = loadPinLockState(context)
+        val tries = prev.first + 1
         val delayMs = if (tries >= 5) ((1L shl ((tries - 5).coerceAtMost(9))) * 5_000L).coerceAtMost(1_800_000L) else 0L
-        val ed = prefs.edit().putInt("pin_fail_count", tries)
-        if (delayMs > 0L) {
-            ed.putLong("pin_lock_until_elapsed", android.os.SystemClock.elapsedRealtime() + delayMs)
-            ed.putInt("pin_lock_boot_count", currentBootCount(context))
-        }
-        ed.commit()
+        val until = if (delayMs > 0L) android.os.SystemClock.elapsedRealtime() + delayMs else 0L
+        savePinLockState(context, tries, until, if (delayMs > 0L) currentBootCount(context) else -1)
         return delayMs
     }
 
     fun resetPinFailures(context: Context) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
-            .remove("pin_fail_count").remove("pin_lock_until_ms")
-            .remove("pin_lock_until_elapsed").remove("pin_lock_boot_count").apply()
+        savePinLockState(context, 0, 0L, -1)
     }
 
     fun isTurnRelayOnly(context: Context): Boolean =

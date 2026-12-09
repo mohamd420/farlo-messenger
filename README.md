@@ -1,65 +1,66 @@
-# Farlo Messenger (v6.0.0)
-
-[![Farlo CI](https://github.com/mohamd420/farlo-messenger/actions/workflows/ci.yml/badge.svg)](https://github.com/mohamd420/farlo-messenger/actions/workflows/ci.yml)
-[![Latest Release](https://img.shields.io/github/v/release/mohamd420/farlo-messenger)](https://github.com/mohamd420/farlo-messenger/releases/latest)
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-
-
-<!-- FARLO-HERO-START -->
 <p align="center">
-  <a href="https://github.com/mohamd420/farlo-messenger/releases/latest">
-    <img src="https://img.shields.io/badge/Download-Latest%20APK-10B981?style=for-the-badge&logo=android&logoColor=white" alt="Download Latest APK" />
-  </a>
-  <a href="https://github.com/ImranR98/Obtainium">
-    <img src="https://img.shields.io/badge/Auto--Update-Obtainium-0EA5E9?style=for-the-badge&logo=github&logoColor=white" alt="Install via Obtainium" />
-  </a>
+  <img src="docs/banner-farlo.svg" alt="Farlo Messenger" width="100%"/>
 </p>
 
 <p align="center">
-  <sub>Tip: For automatic updates without a store, paste <code>https://github.com/mohamd420/farlo-messenger</code> into <b>Obtainium</b>.</sub>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--only-10b981.svg" alt="GPL-3.0"/></a>
+  <a href="https://github.com/mohamd420/farlo-messenger/releases/tag/v6.1.0"><img src="https://img.shields.io/badge/Release-v6.1.0-0ea5e9.svg" alt="v6.1.0"/></a>
+  <img src="https://img.shields.io/badge/Android-10%2B%20(API%2029%2B)-3ddc84.svg" alt="Android 10+"/>
+  <img src="https://img.shields.io/badge/Core-Rust%20%2B%20Kotlin-f97316.svg" alt="Rust + Kotlin"/>
+  <img src="https://img.shields.io/badge/Google%20Services-Zero%20GMS%2FFCM-ef4444.svg" alt="Zero GMS"/>
 </p>
 
-### Off-Grid Live Demo (Wi-Fi & Mobile Data OFF)
-https://github.com/user-attachments/assets/c9f8c3dc-c301-47b5-a989-61e7226579ae
+**Farlo Messenger** is a 100% open-source, decentralized, hybrid **online + off-grid** messenger for Android powered by a native **Rust** cryptographic core (`libdesertcomm_v3.so`). It requires no phone number, no email, no Google Play Services, and no central account server.
 
-### Screenshots
-<p align="center">
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.jpg" width="210" alt="Farlo Messenger screenshot" />
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2.jpg" width="210" alt="Farlo Messenger screenshot" />
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/3.jpg" width="210" alt="Farlo Messenger screenshot" />
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/4.jpg" width="210" alt="Farlo Messenger screenshot" />
-</p>
-<!-- FARLO-HERO-END -->
+When internet is available, Farlo routes encrypted envelopes across decentralized **Nostr** relays (with optional fail-closed **Embedded Tor**). When the internet drops or is blocked, Farlo automatically fails over to **Bluetooth LE L2CAP**, **Wi-Fi Direct**, **Local LAN Mesh**, and **Blind-Hop Delay-Tolerant Networking (DTN)**.
 
-**Farlo** is a 100% open-source (`GPL-3.0`), self-contained Android + Rust end-to-end encrypted messenger designed to work both **globally over Nostr relays (with optional fail-closed Embedded Tor)** and **completely off-grid via Bluetooth LE (L2CAP) + Wi-Fi Direct + Blind-Hop DTN** — with zero central servers and zero Google Play Services dependencies.
+## Screenshots
 
-## Key Security & Architecture Highlights (v6.0.0)
-- **100% Open-Source Rust Cryptography (`libdesertcomm_v3.so`)**: Built and stripped (`strip = true`, `lto = "thin"`) directly from `desertcomm-v3` with `OsRng`, `zeroize::Zeroizing`, and `was_contributory()` checks across all X25519 Diffie-Hellman steps.
-- **128-Bit Key-Bound Identities & Safety Numbers**: `DC-{32hex}` IDs cryptographically derived from `BLAKE3(Ed25519 || X25519)` with strict key pinning on QR scan/import and fingerprint-bound Safety Number verification.
-- **Hybrid Post-Quantum 1-to-1 E2EE (`PQR2:`)**: `ML-KEM-768 + X25519` atomic verify-before-commit Double Ratchet with encrypted 40-byte headers, zero cleartext sender tags, and Keystore `AES-GCM` AAD persistence.
-- **Admin-Signed Group E2EE (`GRP2:`)**: `Ed25519`-signed group rosters bound to `keyHashB64` and monotonic `epoch` (`1..1,000,000`), independent per-sender `BLAKE3` ratchet chains, manual **Epoch Key Rotation**, and **Leave Group** support.
-- **Zero-Leak Embedded Tor & Calls**: Fail-closed Tor transport (`applyTorNoLeakSocks`) eliminating OkHttp local DNS leaks with `.onion` support, native `k256` Schnorr Nostr signing/verification, anti-DNS-rebinding `safeDns`, optional **TURN Relay-Only** encrypted custom TURN configuration, and SSRF-hardened `sada-server/docker-compose.yml`.
-- **Off-Grid BLE L2CAP + Wi-Fi Direct + Blind-Hop DTN**: 168-byte `Ed25519`-signed BLE handshakes with replay filtering and per-session ephemeral keys, saved-peer gating, and 24h blind store-and-forward preserved until signed `ACK`.
-- **Local Storage & Privacy**: Keystore AAD-wrapped PBKDF2 App Lock PIN with monotonic `elapsedRealtime()` + `BOOT_COUNT` lockout, private lock-screen notifications, `FLAG_SECURE`, in-memory decryption/playback for images (`HDIMG`) and voice notes (`VOICE`/`PTT`/`HDVOICE`), and full Arabic / English bilingual UI.
+| Encrypted Chat | Media & Reactions | Decentralized Relays | Post-Quantum & Call Privacy | Hybrid Mesh & Tor |
+|:---:|:---:|:---:|:---:|:---:|
+| <img src="docs/screenshots/chat.jpg" width="165"/> | <img src="docs/screenshots/chat1.jpg" width="165"/> | <img src="docs/screenshots/relays.jpg" width="165"/> | <img src="docs/screenshots/security.jpg" width="165"/> | <img src="docs/screenshots/network.jpg" width="165"/> |
 
-## Documentation
-- [Security Policy (`SECURITY.md`)](SECURITY.md)
-- [Threat Model (`docs/THREAT-MODEL.md`)](docs/THREAT-MODEL.md)
-- [Architectural Security Decisions (`docs/SECURITY-DECISIONS.md`)](docs/SECURITY-DECISIONS.md)
-- [Technical Protocol Specification (`PROTOCOL.md`)](PROTOCOL.md)
+## Key Capabilities
+
+- **Hybrid Post-Quantum E2EE (`PQR2:`):** `ML-KEM-768 + X25519` Double Ratchet implemented in Rust, with optional **Strict Post-Quantum Mode** to prevent downgrade.
+- **Authenticated Group Messaging (`GRP2:`):** Ed25519-signed Group Sender-Key Ratchet with forward secrecy and epoch rotation.
+- **True Off-Grid Failover:** 168-byte signed **BLE L2CAP** encrypted channels, **Wi-Fi Direct**, **LAN Mesh**, and **Blind-Hop DTN** store-and-forward bundles that flush automatically when peers reconnect.
+- **Censorship Resistance:** Multi-relay **Nostr (`kind 1059`)** transport with optional fail-closed **Embedded Tor (Arti/Tor)** and no Orbot required.
+- **Encrypted Voice Calls:** WebRTC audio with optional **Hide Call IP (TURN-Only)** mode and self-hostable `coturn` support.
+- **Zero Telemetry & 100% FOSS:** No GMS, no Firebase/FCM, no analytics, encrypted local backups (`SADA_BK2|`), and `FLAG_SECURE` screen protection enabled by default.
+
+## Download & Verify (`v6.1.0`)
+
+- **GitHub Release:** [Download Farlo-v6.1.0.apk](https://github.com/mohamd420/farlo-messenger/releases/tag/v6.1.0)
+- **Community & Updates:** [Telegram Channel (@Farlo_Messenger)](https://t.me/Farlo_Messenger)
+- **APK SHA-256 (`v6.1.0`, `versionCode 151`):**
+  ```text
+  70C72B9651FC4436F6652CD11EF964266B514A2989C3BE8FDEB9615E3B7E4EBB
+  ```
+- **Native Rust Core SHA-256 (`arm64-v8a/libdesertcomm_v3.so`):**
+  ```text
+  8fac6d2c71ba18af72d63b9c8062aa61cf13732757c4d9a6b6a09977fca95af5
+  ```
+
+## Security Status & Transparency
+
+- Farlo has undergone internal static, binary-hardening (Full RELRO, BIND_NOW, NX, 16 KB ELF alignment), and cryptographic-protocol review.
+- **Independent Audit Status:** Farlo has **not yet** undergone an independent third-party cryptographic audit, and CI-enforced bit-for-bit reproducible builds are on the roadmap. Please review [SECURITY.md](SECURITY.md) before relying on it in high-risk environments.
+
+## Self-Hosting & Sovereign Deployment
+
+Organizations and local communities can deploy an isolated relay and TURN stack using `sada-server` and `coturn` with zero external cloud dependencies. Point clients to your private `wss://` relay inside **Decentralized Relays**.
 
 ## Building from Source
 
-### 1. Rust Core (`desertcomm-v3`)
+```bash
+# 1. Run Android unit tests
+cd app-android && ./gradlew :app:testDebugUnitTest
 
-    cd desertcomm-v3
-    cargo test -p blind-crypto -p dtn-router
-    RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384" cargo ndk -t arm64-v8a -o ../app-android/app/src/main/jniLibs build --release -p desertcomm-ffi
-
-### 2. Android APK (`app-android`)
-
-    cd app-android
-    ./gradlew assembleRelease --no-daemon
+# 2. Build Release APK
+./gradlew :app:assembleRelease
+```
 
 ## License
-GNU General Public License v3.0 — see [LICENSE](LICENSE).
+
+Licensed under the **GNU General Public License v3.0 only** (`GPL-3.0-only`). See [LICENSE](LICENSE) for full terms.

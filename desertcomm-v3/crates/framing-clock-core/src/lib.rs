@@ -33,7 +33,10 @@ impl Rfc6479ReplayWindow {
     pub const WINDOW_SIZE: u64 = 128;
 
     pub fn new() -> Self {
-        Self { highest_seq: 0, bitmap: 0 }
+        Self {
+            highest_seq: 0,
+            bitmap: 0,
+        }
     }
 
     /// يجب أن يبدأ عداد المرسل دائماً من 1 (الرقم 0 مرفوض)
@@ -187,7 +190,8 @@ impl ResilientClock {
 
         valid_samples.sort_unstable();
         let median_utc = valid_samples[valid_samples.len() / 2];
-        let skew_alert = self.stratum != TimeStratum::Stratum4ColdStart && median_utc.abs_diff(my_utc) > 200;
+        let skew_alert =
+            self.stratum != TimeStratum::Stratum4ColdStart && median_utc.abs_diff(my_utc) > 200;
 
         self.base_utc_ms = median_utc;
         self.base_monotonic_ms = current_monotonic_ms;
@@ -261,7 +265,9 @@ pub fn compute_rolling_tag(
     let mut hasher = SipHasher24::new_with_keys(key0, key1);
     match mode {
         GroupAnonymityMode::FloodResistantPerMember => hasher.write_u16(member_id),
-        GroupAnonymityMode::FullSenderAnonymity => hasher.write_u16(RateLimitedTagTable::ANONYMOUS_SHARED_ID),
+        GroupAnonymityMode::FullSenderAnonymity => {
+            hasher.write_u16(RateLimitedTagTable::ANONYMOUS_SHARED_ID)
+        }
     }
     hasher.write_u64(slot);
     hasher.write_u8(seq);
@@ -323,7 +329,9 @@ pub struct ThreadSafeTagTable {
 
 impl ThreadSafeTagTable {
     pub fn new(mode: GroupAnonymityMode) -> Self {
-        Self { inner: Mutex::new(RateLimitedTagTable::new(mode)) }
+        Self {
+            inner: Mutex::new(RateLimitedTagTable::new(mode)),
+        }
     }
 
     pub fn register(&self, tag: u32, member_id: u16, seq: u8) {
@@ -390,7 +398,12 @@ impl FixedRfCell {
         let rolling_tag = u32::from_le_bytes(bytes[12..16].try_into().unwrap());
         let mut encrypted_payload = [0u8; 112];
         encrypted_payload.copy_from_slice(&bytes[16..128]);
-        Ok(Self { sync_word, salt, rolling_tag, encrypted_payload })
+        Ok(Self {
+            sync_word,
+            salt,
+            rolling_tag,
+            encrypted_payload,
+        })
     }
 }
 
@@ -420,7 +433,9 @@ mod tests {
     #[test]
     fn test_gnss_spoofing_detection() {
         let mut clock = ResilientClock::new_cold(1_000);
-        assert!(clock.ingest_gnss_time(1_700_000_000_000, 1_000, true).is_ok());
+        assert!(clock
+            .ingest_gnss_time(1_700_000_000_000, 1_000, true)
+            .is_ok());
         assert_eq!(clock.stratum, TimeStratum::Stratum1VerifiedGnss);
 
         // قفزة +5000ms خلال ساعة واحدة (تتجاوز 60ms) -> تضليل مؤكد
@@ -433,17 +448,40 @@ mod tests {
     fn test_mesh_consensus_rules() {
         let mut clock = ResilientClock::new_cold(1_000);
         let two_peers = vec![
-            PeerTimeSample { peer_id: 1, reported_utc_ms: 1_700_000_000_000, peer_stratum: TimeStratum::Stratum1VerifiedGnss },
-            PeerTimeSample { peer_id: 2, reported_utc_ms: 1_700_000_000_010, peer_stratum: TimeStratum::Stratum2TcxoHoldover },
+            PeerTimeSample {
+                peer_id: 1,
+                reported_utc_ms: 1_700_000_000_000,
+                peer_stratum: TimeStratum::Stratum1VerifiedGnss,
+            },
+            PeerTimeSample {
+                peer_id: 2,
+                reported_utc_ms: 1_700_000_000_010,
+                peer_stratum: TimeStratum::Stratum2TcxoHoldover,
+            },
         ];
-        assert_eq!(clock.ingest_mesh_consensus(&two_peers, 1_000), Err(FramingError::InsufficientConsensusPeers));
+        assert_eq!(
+            clock.ingest_mesh_consensus(&two_peers, 1_000),
+            Err(FramingError::InsufficientConsensusPeers)
+        );
         assert_eq!(clock.stratum, TimeStratum::Stratum3DegradedWide);
         assert!(clock.search_hint_offset_ms.is_some());
 
         let three_peers_with_outlier = vec![
-            PeerTimeSample { peer_id: 1, reported_utc_ms: 1_700_000_000_000, peer_stratum: TimeStratum::Stratum1VerifiedGnss },
-            PeerTimeSample { peer_id: 2, reported_utc_ms: 1_700_000_000_020, peer_stratum: TimeStratum::Stratum2TcxoHoldover },
-            PeerTimeSample { peer_id: 3, reported_utc_ms: 1_700_099_000_000, peer_stratum: TimeStratum::Stratum1VerifiedGnss },
+            PeerTimeSample {
+                peer_id: 1,
+                reported_utc_ms: 1_700_000_000_000,
+                peer_stratum: TimeStratum::Stratum1VerifiedGnss,
+            },
+            PeerTimeSample {
+                peer_id: 2,
+                reported_utc_ms: 1_700_000_000_020,
+                peer_stratum: TimeStratum::Stratum2TcxoHoldover,
+            },
+            PeerTimeSample {
+                peer_id: 3,
+                reported_utc_ms: 1_700_099_000_000,
+                peer_stratum: TimeStratum::Stratum1VerifiedGnss,
+            },
         ];
         let _ = clock.ingest_mesh_consensus(&three_peers_with_outlier, 2_000);
         assert_eq!(clock.stratum, TimeStratum::Stratum2TcxoHoldover);
@@ -457,7 +495,14 @@ mod tests {
         let salt = [1, 2, 3, 4];
 
         for seq in 1..=12u8 {
-            let tag = compute_rolling_tag(&k_group, 42, 100, seq, &salt, GroupAnonymityMode::FloodResistantPerMember);
+            let tag = compute_rolling_tag(
+                &k_group,
+                42,
+                100,
+                seq,
+                &salt,
+                GroupAnonymityMode::FloodResistantPerMember,
+            );
             table.register(tag, 42, seq);
             let res = table.try_consume(tag);
             if seq <= 10 {
@@ -468,7 +513,14 @@ mod tests {
         }
 
         table.on_slot_boundary();
-        let tag_next = compute_rolling_tag(&k_group, 42, 101, 1, &salt, GroupAnonymityMode::FloodResistantPerMember);
+        let tag_next = compute_rolling_tag(
+            &k_group,
+            42,
+            101,
+            1,
+            &salt,
+            GroupAnonymityMode::FloodResistantPerMember,
+        );
         table.register(tag_next, 42, 1);
         assert_eq!(table.try_consume(tag_next), Some(42));
     }

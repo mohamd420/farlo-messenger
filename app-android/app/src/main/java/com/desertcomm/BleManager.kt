@@ -59,7 +59,7 @@ object BleManager {
     val SERVICE_UUID: UUID = UUID.fromString("0000ffff-0000-1000-8000-00805f9b34fb")
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val ioExecutor = Executors.newFixedThreadPool(3)
+    private val ioExecutor = Executors.newFixedThreadPool(6)
     private val writeExecutor = Executors.newSingleThreadExecutor()
 
     private var bluetoothAdapter: BluetoothAdapter? = null
@@ -85,7 +85,15 @@ object BleManager {
         return "FARLO-$beaconToken"
     }
     private var isAdvertising = false
-    private val beaconRotateRunnable: Runnable = object : Runnable { override fun run() { if (isAdvertising && localPsm > 0 && bluetoothAdapter?.isEnabled == true) { runCatching { bleAdvertiser?.stopAdvertising(advertiseCallback) }; isAdvertising = false; val payload = "${currentBeaconId()}|$localPsm".toByteArray(Charsets.UTF_8); val st = AdvertiseSettings.Builder().setAdvertiseMode(if (highPowerMode) AdvertiseSettings.ADVERTISE_MODE_BALANCED else AdvertiseSettings.ADVERTISE_MODE_LOW_POWER).setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH).setConnectable(true).build(); val dt = AdvertiseData.Builder().setIncludeDeviceName(false).addServiceUuid(ParcelUuid(SERVICE_UUID)).addServiceData(ParcelUuid(SERVICE_UUID), payload).build(); bleAdvertiser?.let { it.startAdvertising(st, dt, advertiseCallback); isAdvertising = true } }; mainHandler.postDelayed(this, 900_000L) } }
+    private val beaconRotateRunnable: Runnable = object : Runnable { override fun run() { if (isAdvertising && localPsm > 0 && bluetoothAdapter?.isEnabled == true) { runCatching { bleAdvertiser?.stopAdvertising(advertiseCallback) }
+    isAdvertising = false
+    val payload = "${currentBeaconId()}|$localPsm".toByteArray(Charsets.UTF_8)
+    val st = AdvertiseSettings.Builder().setAdvertiseMode(if (highPowerMode) AdvertiseSettings.ADVERTISE_MODE_BALANCED else AdvertiseSettings.ADVERTISE_MODE_LOW_POWER).setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH).setConnectable(true).build()
+    val dt = AdvertiseData.Builder().setIncludeDeviceName(false).addServiceData(ParcelUuid(SERVICE_UUID), payload).build()
+    val sr = AdvertiseData.Builder().setIncludeDeviceName(false).addServiceUuid(ParcelUuid(SERVICE_UUID)).build()
+    bleAdvertiser?.let { it.startAdvertising(st, dt, sr, advertiseCallback)
+    isAdvertising = true } }
+    mainHandler.postDelayed(this, 900_000L) } }
     private var isScanning = false
     @Volatile private var highPowerMode = true
     private val isConnecting = AtomicBoolean(false)
@@ -119,7 +127,7 @@ object BleManager {
     }
 
     fun startDiscoveryAndServer(context: Context, myId: String) {
-        val adapter = bluetoothAdapter
+        val mgr = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager; val adapter = mgr?.adapter ?: bluetoothAdapter; bluetoothAdapter = adapter
         if (adapter == null || !adapter.isEnabled) {
             updateStatus(BleState.ERROR, "البلوتوث غير مفعّل على الجهاز")
             return
@@ -132,7 +140,7 @@ object BleManager {
         }
 
         myLocalId = myId
-        _peers.value = emptyList()
+        if (!isScanning) _peers.value = emptyList()
 
         if (serverSocket == null) {
             try {
@@ -148,7 +156,8 @@ object BleManager {
                             val remoteMac = runCatching { clientSock.remoteDevice?.address }.getOrNull().orEmpty()
                             val nowAccept = System.currentTimeMillis()
                             val failRec = if (remoteMac.isNotEmpty()) failedL2capByMac[remoteMac] else null
-                            if (failRec != null && failRec.first >= 3 && nowAccept - failRec.second < 60_000L) { runCatching { clientSock.close() }; continue }
+                            if (failRec != null && failRec.first >= 3 && nowAccept - failRec.second < 60_000L) { runCatching { clientSock.close() }
+                            continue }
                             if (activeSocket?.isConnected == true) {
                                 runCatching { clientSock.close() }
                                 continue
@@ -160,14 +169,17 @@ object BleManager {
                             attachSocket(clientSock, serverMode = true)
                             mainHandler.postDelayed({
                                 if (activeSocket === clientSock && !isHandshakeCompleted) {
-                                    if (remoteMac.isNotEmpty()) { val prev = failedL2capByMac[remoteMac]; val nowT = System.currentTimeMillis(); val nextC = if (prev != null && nowT - prev.second < 60_000L) prev.first + 1 else 1; failedL2capByMac[remoteMac] = nextC to nowT }
+                                    if (remoteMac.isNotEmpty()) { val prev = failedL2capByMac[remoteMac]
+                                    val nowT = System.currentTimeMillis()
+                                    val nextC = if (prev != null && nowT - prev.second < 60_000L) prev.first + 1 else 1
+                                    failedL2capByMac[remoteMac] = nextC to nowT }
                                     runCatching { clientSock.close() }
                                 }
                             }, 5_000L)
                         }
                     } catch (e: Exception) {
                         Log.d(TAG, "L2CAP server stopped: ${e.message}")
-                    }
+                    } finally { if (serverSocket === srv) { runCatching { srv.close() }; serverSocket = null; localPsm = -1 } }
                 }
             } catch (e: Exception) {
                 updateStatus(BleState.ERROR, "فشل فتح قناة L2CAP: ${e.message}")
@@ -184,20 +196,26 @@ object BleManager {
                 .build()
             val data = AdvertiseData.Builder()
                 .setIncludeDeviceName(false)
-                .addServiceUuid(ParcelUuid(SERVICE_UUID))
                 .addServiceData(ParcelUuid(SERVICE_UUID), payload)
                 .build()
-            bleAdvertiser?.let { it.startAdvertising(settings, data, advertiseCallback); isAdvertising = true; mainHandler.removeCallbacks(beaconRotateRunnable); mainHandler.postDelayed(beaconRotateRunnable, 900_000L) }
+            val scanResp = AdvertiseData.Builder()
+                .setIncludeDeviceName(false)
+                .addServiceUuid(ParcelUuid(SERVICE_UUID))
+                .build()
+            bleAdvertiser?.let { it.startAdvertising(settings, data, scanResp, advertiseCallback)
+            isAdvertising = true
+            mainHandler.removeCallbacks(beaconRotateRunnable)
+            mainHandler.postDelayed(beaconRotateRunnable, 900_000L) }
         }
 
         if (!isScanning) {
-            val filter = ScanFilter.Builder()
-                .setServiceUuid(ParcelUuid(SERVICE_UUID))
-                .build()
+            val filter = ScanFilter.Builder().setServiceData(ParcelUuid(SERVICE_UUID), byteArrayOf(), byteArrayOf()).build()
             val scanSettings = ScanSettings.Builder()
                 .setScanMode(if (highPowerMode) ScanSettings.SCAN_MODE_BALANCED else ScanSettings.SCAN_MODE_LOW_POWER)
                 .build()
-            bleScanner?.let { it.startScan(listOf(filter), scanSettings, scanCallback); isScanning = true }; if (activeSocket == null) _bleState.value = BleState.ADVERTISING_AND_SCANNING
+            bleScanner?.let { it.startScan(listOf(filter), scanSettings, scanCallback)
+            isScanning = true }
+            if (activeSocket == null) _bleState.value = BleState.ADVERTISING_AND_SCANNING
         }
 
         updateStatus(BleState.ADVERTISING_AND_SCANNING, "بحث (طاقة قصوى | PSM $localPsm)...")
@@ -206,7 +224,7 @@ object BleManager {
         private fun resumeScanning(delayMs: Long = 500L) {
         mainHandler.postDelayed({
             if (!isScanning && bluetoothAdapter?.isEnabled == true && activeSocket == null) {
-                val filter = ScanFilter.Builder().setServiceUuid(ParcelUuid(SERVICE_UUID)).build()
+                val filter = ScanFilter.Builder().setServiceData(ParcelUuid(SERVICE_UUID), byteArrayOf(), byteArrayOf()).build()
                 val scanSettings = ScanSettings.Builder().setScanMode(if (highPowerMode) ScanSettings.SCAN_MODE_BALANCED else ScanSettings.SCAN_MODE_LOW_POWER).build()
                 runCatching {
                     bleScanner?.startScan(listOf(filter), scanSettings, scanCallback)
@@ -237,22 +255,28 @@ object BleManager {
 
         ioExecutor.execute {
             try {
+                Thread.sleep(250L)
+                if (currentBeaconId() > peer.id) { Thread.sleep(3_000L) }
+                if (activeSocket?.isConnected == true) { isConnecting.set(false); return@execute }
                 closeActiveSocket()
-                val sock = device.createInsecureL2capChannel(peer.psm)
-                val connectDone = AtomicBoolean(false)
-                mainHandler.postDelayed({
-                    if (!connectDone.get()) { runCatching { sock.close() } }
-                }, 10_000L)
-                sock.connect()
-                connectDone.set(true)
+                var sock: BluetoothSocket? = null
+                var lastErr: Exception? = null
+                for (attempt in 1..2) {
+                    if (activeSocket?.isConnected == true) { isConnecting.set(false); return@execute }
+                    val candidate = (bluetoothAdapter?.getRemoteDevice(device.address) ?: device).createInsecureL2capChannel(peer.psm)
+                    val connectDone = AtomicBoolean(false)
+                    mainHandler.postDelayed({ if (!connectDone.get()) { runCatching { candidate.close() } } }, 8_000L)
+                    try { candidate.connect(); connectDone.set(true); sock = candidate; break } catch (ce: Exception) { connectDone.set(true); runCatching { candidate.close() }; lastErr = ce; if (attempt < 2) Thread.sleep(450L) }
+                }
+                val connectedSock = sock ?: throw (lastErr ?: IllegalStateException("L2CAP connect failed"))
                 isConnecting.set(false)
-                attachSocket(sock, serverMode = false)
+                attachSocket(connectedSock, serverMode = false)
             } catch (e: Exception) {
                 isConnecting.set(false)
                 Log.e(TAG, "L2CAP connect failed: ${e.message}", e)
                 // حذف العنوان القديم ليجلب المسح العنوان والمنفذ المحدثين
                 _peers.value = _peers.value.filterNot { it.device.address == device.address }
-                updateStatus(BleState.ADVERTISING_AND_SCANNING, "إعادة مزامنة القناة مع ${peer.id}...")
+                updateStatus(BleState.ADVERTISING_AND_SCANNING, "L2CAP: ${e.message?.take(32) ?: peer.id}")
                 resumeScanning(600L)
             }
         }
@@ -302,7 +326,7 @@ object BleManager {
                 closeActiveSocket()
                 mainHandler.postDelayed({
                     if (!isScanning && bluetoothAdapter?.isEnabled == true) {
-                        val filter = ScanFilter.Builder().setServiceUuid(ParcelUuid(SERVICE_UUID)).build()
+                        val filter = ScanFilter.Builder().setServiceData(ParcelUuid(SERVICE_UUID), byteArrayOf(), byteArrayOf()).build()
                         val scanSettings = ScanSettings.Builder().setScanMode(if (highPowerMode) ScanSettings.SCAN_MODE_BALANCED else ScanSettings.SCAN_MODE_LOW_POWER).build()
                         try {
                             bleScanner?.startScan(listOf(filter), scanSettings, scanCallback)
@@ -388,11 +412,14 @@ object BleManager {
                 .build()
             val data = AdvertiseData.Builder()
                 .setIncludeDeviceName(false)
-                .addServiceUuid(ParcelUuid(SERVICE_UUID))
                 .addServiceData(ParcelUuid(SERVICE_UUID), payload)
                 .build()
+            val scanResp = AdvertiseData.Builder()
+                .setIncludeDeviceName(false)
+                .addServiceUuid(ParcelUuid(SERVICE_UUID))
+                .build()
             runCatching {
-                bleAdvertiser?.startAdvertising(settings, data, advertiseCallback)
+                bleAdvertiser?.startAdvertising(settings, data, scanResp, advertiseCallback)
                 isAdvertising = true
                 mainHandler.removeCallbacks(beaconRotateRunnable)
                 mainHandler.postDelayed(beaconRotateRunnable, 900_000L)
@@ -437,7 +464,13 @@ object BleManager {
 
     private val failedL2capByMac = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Long>>()
     fun getActiveRemoteMac(): String? = runCatching { activeSocket?.remoteDevice?.address }.getOrNull()
-    fun recordHandshakeFailure(mac: String?) { if (mac.isNullOrBlank()) return; val nowT = System.currentTimeMillis(); if (failedL2capByMac.size >= 256) { failedL2capByMac.entries.removeIf { nowT - it.value.second >= 60_000L }; if (failedL2capByMac.size >= 256) failedL2capByMac.keys.firstOrNull()?.let { failedL2capByMac.remove(it) } }; val prev = failedL2capByMac[mac]; val nextC = if (prev != null && nowT - prev.second < 60_000L) prev.first + 1 else 1; failedL2capByMac[mac] = nextC to nowT }
+    fun recordHandshakeFailure(mac: String?) { if (mac.isNullOrBlank()) return
+    val nowT = System.currentTimeMillis()
+    if (failedL2capByMac.size >= 256) { failedL2capByMac.entries.removeIf { nowT - it.value.second >= 60_000L }
+    if (failedL2capByMac.size >= 256) failedL2capByMac.keys.firstOrNull()?.let { failedL2capByMac.remove(it) } }
+    val prev = failedL2capByMac[mac]
+    val nextC = if (prev != null && nowT - prev.second < 60_000L) prev.first + 1 else 1
+    failedL2capByMac[mac] = nextC to nowT }
 
     private fun stopAdvertising() {
         mainHandler.removeCallbacks(beaconRotateRunnable)
@@ -464,7 +497,7 @@ object BleManager {
         }
 
         override fun onStartFailure(errorCode: Int) {
-            updateStatus(BleState.ERROR, "فشل البث (كود $errorCode)")
+            isAdvertising = false; Log.e(TAG, "Advertising failed: $errorCode"); updateStatus(BleState.ERROR, "فشل البث (كود $errorCode)")
         }
     }
 

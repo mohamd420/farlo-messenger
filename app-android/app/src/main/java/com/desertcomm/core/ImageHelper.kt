@@ -15,6 +15,21 @@ object ImageHelper {
     private const val MAX_DECODE_PIXELS = 36_000_000L
     private val bitmapCache = LruCache<String, Bitmap>(40)
 
+    fun readUriBounded(context: Context, uri: Uri, maxBytes: Int = 25 * 1024 * 1024): ByteArray? = runCatching {
+        context.contentResolver.openInputStream(uri)?.use { ins ->
+            val buf = ByteArrayOutputStream()
+            val chunk = ByteArray(16384)
+            var total = 0
+            while (true) {
+                val r = ins.read(chunk)
+                if (r <= 0) break
+                total += r
+                if (total > maxBytes) error("File exceeds size limit")
+                buf.write(chunk, 0, r)
+            }
+            buf.toByteArray()
+        }
+    }.getOrNull()
     fun decodeSafeBitmap(bytes: ByteArray, maxDim: Int = MAX_DECODE_DIM): Bitmap? = runCatching {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
@@ -28,7 +43,7 @@ object ImageHelper {
     }.getOrNull()
 
     fun compressUriToBase64(context: Context, uri: Uri, maxDim: Int = 512, quality: Int = 45): Result<String> = runCatching {
-        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("Could not open image")
+        val bytes = context.contentResolver.openInputStream(uri)?.use { ins -> val buf = ByteArrayOutputStream(); val chunk = ByteArray(16384); var total = 0; while (true) { val r = ins.read(chunk); if (r <= 0) break; total += r; if (total > 25 * 1024 * 1024) error("Image exceeds 25MB limit"); buf.write(chunk, 0, r) }; buf.toByteArray() } ?: error("Could not open image")
         val original = decodeSafeBitmap(bytes, maxDim = MAX_DECODE_DIM) ?: error("Invalid or oversized image")
         val scale = minOf(1f, maxDim.toFloat() / maxOf(original.width, original.height).coerceAtLeast(1))
         val w = (original.width * scale).toInt().coerceAtLeast(1)

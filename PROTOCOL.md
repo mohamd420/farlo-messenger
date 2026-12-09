@@ -1,4 +1,4 @@
-# Farlo Messenger Protocol Specification (v6.0.0)
+# Farlo Messenger Protocol Specification (v6.1.0)
 
 ## 1. Identity Model
 - Self-certifying 128-bit identity (DC-<32 hex>) derived from BLAKE3(Ed25519_pub || X25519_pub) with no central server or phone number.
@@ -24,7 +24,7 @@
 - BLE L2CAP: 15-minute rotating FARLO-* beacons, 168-byte signed X25519 + Ed25519 handshake, 5-second timeout, and MAC failure cooldown.
 - Tor Isolation: Fail-closed applyTorNoLeakSocks (zero local DNS leaks) disables WebRTC, WISP LAN, and active BLE peer links; HDIMG|/HDVOICE| auto-download is disabled outside Tor.
 
-## 6. Documented Trade-Offs & v6.1 Roadmap
+## 6. Documented Trade-Offs & v6.2+ Roadmap
 - Non-Repudiation (No Cryptographic Deniability): Signing MSG2|v5 with static Ed25519 prioritizes verifiable sender authenticity across untrusted offline DTN/mesh relays over deniability.
 - First-Contact BLE (TOFU): Initial BLE links with unpinned peers use Trust-On-First-Use until verified out-of-band via QR / Safety Number.
-- Planned for v6.1+: Periodic ML-KEM-768 re-encapsulation (PQ PCS), PQR3: 4-byte rotating session hint (O(1) lookup), and SQLCipher local metadata database.
+- Planned for v6.2+: Periodic ML-KEM-768 re-encapsulation (PQ PCS), PQR3: 4-byte rotating session hint (O(1) lookup), and SQLCipher local metadata database.

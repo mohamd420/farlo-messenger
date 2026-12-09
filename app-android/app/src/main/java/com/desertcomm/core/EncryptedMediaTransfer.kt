@@ -29,7 +29,7 @@ object EncryptedMediaTransfer {
                 it.isLoopbackAddress || it.isSiteLocalAddress || it.isLinkLocalAddress ||
                 it.isAnyLocalAddress || it.isMulticastAddress ||
                 (it.address.size == 4 && (it.address[0].toInt() and 0xFF) == 100 && (it.address[1].toInt() and 0xC0) == 64) ||
-                (it.address.size == 4 && (it.address[0].toInt() and 0xFF) == 0) || (it.address.size == 4 && (it.address[0].toInt() and 0xFF) == 192 && (it.address[1].toInt() and 0xFF) == 0 && (it.address[2].toInt() and 0xFF) == 0) || (it.address.size == 16 && (((it.address[0].toInt() and 0xFE) == 0xFC) || ((it.address[0].toInt() and 0xFF) == 0x00 && (it.address[1].toInt() and 0xFF) == 0x64 && (it.address[2].toInt() and 0xFF) == 0xFF && (it.address[3].toInt() and 0xFF) == 0x9B)))
+                (it.address.size == 4 && (it.address[0].toInt() and 0xFF) == 0) || (it.address.size == 4 && (it.address[0].toInt() and 0xFF) == 192 && (it.address[1].toInt() and 0xFF) == 0 && ((it.address[2].toInt() and 0xFF) == 0 || (it.address[2].toInt() and 0xFF) == 2)) || (it.address.size == 4 && (it.address[0].toInt() and 0xFF) == 198 && (((it.address[1].toInt() and 0xFE) == 18) || ((it.address[1].toInt() and 0xFF) == 51 && (it.address[2].toInt() and 0xFF) == 100))) || (it.address.size == 4 && (it.address[0].toInt() and 0xFF) == 203 && (it.address[1].toInt() and 0xFF) == 0 && (it.address[2].toInt() and 0xFF) == 113) || (it.address.size == 16 && (((it.address[0].toInt() and 0xFE) == 0xFC) || ((it.address[0].toInt() and 0xFF) == 0x00 && (it.address[1].toInt() and 0xFF) == 0x64 && (it.address[2].toInt() and 0xFF) == 0xFF && (it.address[3].toInt() and 0xFF) == 0x9B)))
             }) {
                 throw java.net.UnknownHostException("Blocked non-public IP for $hostname")
             }
@@ -147,7 +147,7 @@ object EncryptedMediaTransfer {
             resp.body?.string() ?: error("empty")
         }
         val raw = JSONObject(json).optJSONObject("data")?.optString("url").orEmpty().replaceFirst("http://", "https://")
-        if (!raw.startsWith("http")) error("invalid tmpfiles url")
+        if (!raw.startsWith("https://tmpfiles.org/")) error("invalid tmpfiles url")
         return if (raw.contains("tmpfiles.org/dl/")) raw else raw.replaceFirst("https://tmpfiles.org/", "https://tmpfiles.org/dl/")
     }
 
@@ -160,7 +160,7 @@ object EncryptedMediaTransfer {
             if (!resp.request.url.isHttps) error("Insecure redirect blocked"); if (!resp.isSuccessful) error("ntfy HTTP ${resp.code}")
             resp.body?.string() ?: error("empty")
         }
-        return JSONObject(json).optJSONObject("attachment")?.optString("url")?.takeIf { it.startsWith("http") } ?: error("no url")
+        return JSONObject(json).optJSONObject("attachment")?.optString("url")?.takeIf { it.startsWith("https://", ignoreCase = true) } ?: error("no url")
     }
 
     fun encryptAndUploadBytes(context: Context, rawBytes: ByteArray, fileName: String, onProgress: (Float) -> Unit): Result<UploadedMediaResult> = runCatching {
